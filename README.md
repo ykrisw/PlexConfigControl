@@ -1,5 +1,11 @@
 # PlexConfigControl
 
+## Stable reference baseline — Master Main (v1.6.3)
+
+Designated by the project owner on 1 December 2026 as the stable reference for all future development. The reference source snapshot is commit [`cb15c91c0775e03edc7521bffa1b4da69e9410d5`](https://github.com/ykrisw/PlexConfigControl/commit/cb15c91c0775e03edc7521bffa1b4da69e9410d5), previously identical on `main` and `master`. Preserve accepted functionality and UI; future changes must start from this baseline. Application tests, native desktop installer, Windows and Mint browser UI tests, and build test installation completed successfully for this snapshot.
+
+This designation is a development baseline, not a new physical NAS validation. TrueNAS owner acceptance on 23 November applies to the previously tested installer; the current release ZIP was updated subsequently and reports SHA-256 `f50d4e3c7350f6ec000384ebd93298173f7d51ce30c0f9b5076b56751457631a` (23 November 2026, 03:17:45 UTC). The earlier owner-tested ZIP checksum is recorded below. QNAP final owner acceptance remains pending. Existing release tags and assets are unchanged.
+
 **Current releases — 23 November 2026.** **TrueNAS SCALE 1.6.3** has been installed and successfully tested by the project owner on an actual TrueNAS host: installation, Plex configuration backup and restore all completed without problems. **QNAP QuTS hero 1.6.3** is provisionally owner-tested and working. Final owner acceptance is conditional on one week of satisfactory operation of this exact QNAP version, including successful Plex configuration backup and restore; that condition has not yet been confirmed. Earlier validation records: [QNAP](QNAP/VALIDATION-1.6.md) · [TrueNAS](TrueNAS/VALIDATION-1.6.md). Each platform has its own download and checksum.
 
 ## QNAP QuTS hero — x86-64 (64-bit)
@@ -28,6 +34,6 @@
 
 [Source code, build files and instructions](TrueNAS/README.md) · [MIT License](TrueNAS/LICENSE) · [SHA-256 checksums](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.3/SHA256SUMS)
 
-**Owner-tested release (23 November 2026):** Installation, backup creation, and restore succeeded on TrueNAS SCALE. Current published installer ZIP SHA-256: `3967090989d239bc3d7c7f35aa61ec850fed91af267df7c0d2dc912c2b0ce2ab`. The same TrueNAS 1.6.3 release is tracked on both `main` and `master`; QNAP 1.6.3 remains separately distributed and provisionally tested, pending the owner's one-week acceptance criterion.
+**Owner-tested release (23 November 2026):** Installation, backup creation, and restore succeeded on TrueNAS SCALE. Previously owner-tested installer ZIP SHA-256: `3967090989d239bc3d7c7f35aa61ec850fed91af267df7c0d2dc912c2b0ce2ab`. The same TrueNAS 1.6.3 release is tracked on both `main` and `master`; QNAP 1.6.3 remains separately distributed and provisionally tested, pending the owner's one-week acceptance criterion.
 
 TrueNAS 1.6.3 adds certificate recovery through authenticated SSH and keeps the local panel available when the API cannot be verified. [HTTPS and repair instructions](TrueNAS/INSTALL-EN.md#https-and-connection-repair-161). Superseded TrueNAS 1.6 and 1.6.1 installers have been removed; QNAP 1.6.3 reloads the trusted local certificate before each API connection.
