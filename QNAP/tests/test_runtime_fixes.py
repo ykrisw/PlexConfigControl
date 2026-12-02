@@ -218,4 +218,46 @@ class Registration(unittest.TestCase):
         self.assertEqual(runner.call_count,1)
         self.assertEqual(runner.call_args.args[0][0],'/sbin/getcfg')
 
+
+
+class ArchiveDeletion(unittest.TestCase):
+    def test_confirmed_selection_and_safety(self):
+        from plexconfigcontrol.qnap_service import QnapBackupService,QnapServiceError
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); archives=root/'archives';archives.mkdir()
+            log=archives/'Logs';log.mkdir();(log/'keep.log').write_text('keep')
+            first=archives/'PlexConfig_2026.12.02_00.00.00.tar.gz'
+            second=archives/'PlexConfig_2026.12.02_00.01.00.tar.gz'
+            first.write_bytes(b'first');second.write_bytes(b'second')
+            s=QnapBackupService.__new__(QnapBackupService)
+            s.mutex=threading.RLock();s.busy=False;s.auth_busy=False
+            s.api=object();s.user=object();s.current=None
+            from unittest.mock import Mock
+            s.history=Mock()
+            st=archives.stat();s._binding=lambda:({'identity':[st.st_dev,st.st_ino]},archives)
+            def row(path):
+                st=path.lstat()
+                return SimpleNamespace(name=path.name,size=st.st_size,device=st.st_dev,inode=st.st_ino,modified_ns=st.st_mtime_ns)
+            s._archives=lambda:[row(p) for p in (first,second) if p.is_file() and not p.is_symlink()]
+            selected=s._wire(row(first));request={'archives':[selected],'confirmed':True}
+            for bad in ({'archives':[selected],'confirmed':False},{'archives':[selected,selected],'confirmed':True},
+                        {'archives':[dict(selected,name='../outside.tar.gz')],'confirmed':True},
+                        {'archives':[dict(selected,inode='0')],'confirmed':True}):
+                with self.assertRaises(QnapServiceError):s.delete_archives(bad)
+            s.busy=True
+            with self.assertRaises(QnapServiceError):s.delete_archives(request)
+            s.busy=False;s.current={'state':'RECOVERY_REQUIRED'}
+            with self.assertRaises(QnapServiceError):s.delete_archives(request)
+            s.current=None;s.api=None
+            with self.assertRaises(QnapServiceError):s.delete_archives(request)
+            s.api=object()
+            self.assertTrue(first.exists())
+            self.assertEqual(s.dispatch('archives_delete',request),{'deleted':[first.name]})
+            self.assertFalse(first.exists());self.assertTrue(second.exists());self.assertTrue((log/'keep.log').exists())
+            with self.assertRaises(QnapServiceError):s.delete_archives(request)
+            first.symlink_to(second)
+            with self.assertRaises(QnapServiceError):s.delete_archives({'archives':[s._wire(row(first))],'confirmed':True})
+            self.assertTrue(second.exists())
+
 if __name__=='__main__':unittest.main()

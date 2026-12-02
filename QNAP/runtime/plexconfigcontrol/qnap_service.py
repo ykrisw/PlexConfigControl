@@ -164,6 +164,58 @@ class QnapBackupService:
     def _wire(row):
         return {'name':row.name,**{key:str(getattr(row,key)) for key in ('size','device','inode','modified_ns')}}
 
+    def delete_archives(self,data):
+        """Delete only explicitly confirmed, unchanged listed archives."""
+        fields={'name','size','device','inode','modified_ns'}
+        if (not isinstance(data,dict) or set(data)!={'archives','confirmed'}
+                or data['confirmed'] is not True or not isinstance(data['archives'],list)
+                or not 1<=len(data['archives'])<=1000):
+            raise QnapServiceError('Select archives and explicitly confirm deletion')
+        selected=data['archives']
+        if any(not isinstance(row,dict) or set(row)!=fields
+               or any(not isinstance(row[key],str) for key in fields) for row in selected):
+            raise QnapServiceError('Invalid archive selection')
+        names=[row['name'] for row in selected]
+        if len(set(names))!=len(names):
+            raise QnapServiceError('Duplicate archive selection')
+        with self.mutex:
+            self._idle()
+            if self.api is None or self.user is None:
+                raise QnapServiceError('Sign in to QNAP before deleting archives')
+            if self.current and (self.current.get('restore',{}).get('retained')
+                    or self.current.get('publishing')
+                    or (self.current.get('snapshot') and not self.current['snapshot'].get('cleanup_confirmed'))):
+                raise QnapServiceError('Finish operation or recovery before deleting archives')
+            binding,path=self._binding()
+            listed={row.name:self._wire(row) for row in self._archives()}
+            if any(listed.get(row['name'])!=row for row in selected):
+                raise QnapServiceError('Archive selection changed; refresh and confirm again')
+            fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            removed=[]
+            try:
+                info=os.fstat(fd)
+                if [info.st_dev,info.st_ino]!=binding['identity']:
+                    raise QnapServiceError('Archive folder changed')
+                def verify(row):
+                    # Membership in the safe archive listing is mandatory.
+                    info=os.stat(row['name'],dir_fd=fd,follow_symlinks=False)
+                    if (not stat.S_ISREG(info.st_mode) or
+                            any(str(getattr(info,key))!=row[field] for key,field in
+                                (('st_size','size'),('st_dev','device'),('st_ino','inode'),('st_mtime_ns','modified_ns')))):
+                        raise QnapServiceError('Archive selection changed; refresh and confirm again')
+                for row in selected:verify(row)
+                for row in selected:
+                    verify(row)
+                    os.unlink(row['name'],dir_fd=fd)
+                    removed.append(row['name'])
+                    os.fsync(fd)
+            except OSError as error:
+                raise QnapServiceError('Deletion incomplete; refresh archive list') from error
+            finally:
+                os.close(fd)
+            self.history.add('ARCHIVE_DELETE','SUCCESS','Deleted archives: '+', '.join(removed))
+            return {'deleted':removed}
+
     def info(self):
         with self.mutex:
             location=None
@@ -645,6 +697,7 @@ class QnapBackupService:
         if action=='auth':return self.authenticate(data)
         if action=='configure':return self.configure(data)
         if action=='archives':return [self._wire(row) for row in self._archives()]
+        if action=='archives_delete':return self.delete_archives(data)
         if action=='plan':return self.plan()
         if action=='operation':return self.operation()
         if action=='status':return self.status(data.get('request_id'))
