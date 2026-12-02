@@ -2,7 +2,7 @@ name: QNAP 1.6.3 installer
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'fix/qnap-archive-delete-163']
+    branches: [main]
     paths:
       - .github/workflows/qnap-installer.yml
       - QNAP/**
@@ -120,7 +120,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
   publish:
-    # Do not overwrite the existing QNAP 1.6.3 release while this fix is being validated.
+    # Final owner-accepted QNAP 1.6.3 is frozen; never replace it on an ordinary build.
     if: ${{ false }}
     needs: [build, notice-ui]
     runs-on: ubuntu-24.04
