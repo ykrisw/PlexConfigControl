@@ -127,7 +127,8 @@ jobs:
           compression-level: 0
           retention-days: 30
   publish:
-    if: github.ref == 'refs/heads/main'
+    # The owner-accepted 1.6.3 release is frozen; future versions require a deliberate workflow change.
+    if: ${{ false }}
     needs: package
     runs-on: ubuntu-22.04
     permissions:
