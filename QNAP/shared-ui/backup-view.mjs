@@ -182,6 +182,6 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
   dialog.addEventListener('cancel',event=>{if(state.busy)event.preventDefault();},options);
   dialog.addEventListener('close',()=>{confirmation=[];if(!disposed)render(state);},options);
   find('[data-cancel]').addEventListener('click',()=>dialog.close(),options);
-  find('[data-confirm]').addEventListener('click',async()=>{await controller.remove(confirmation);if(!disposed)dialog.close();},options);
+  find('[data-confirm]').addEventListener('click',async()=>{const removed=await controller.remove(confirmation);if(!disposed){dialog.close();if(removed)void refreshArchiveViews(client);}},options);
   return()=>{disposed=true;lifecycle.abort();controller.dispose();recovery.dispose();if(dialog.open)dialog.close();if(backupDialog.open)backupDialog.close();root.replaceChildren();root.classList.remove('pcc-backup');};
 }

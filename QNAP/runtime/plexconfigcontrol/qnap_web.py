@@ -11,7 +11,7 @@ class QnapWeb:
     GET={'/api/qnap/info':'info','/api/qnap/shares':'shares','/api/archives':'archives',
          '/api/integration':'integration','/api/backup/plan':'plan','/api/restore/readiness':'restore_readiness','/api/operation':'operation','/api/recovery':'recovery'}
     POST={'/api/qnap/auth':'auth','/api/qnap/configure':'configure','/api/qnap/recover':'recover','/api/qnap/restore-review':'restore_review',
-          '/api/restore/validate':'restore_validate','/api/restore/cancel':'restore_cancel','/api/restore/execute':'restore_execute'}
+          '/api/archives/delete':'archives_delete','/api/restore/validate':'restore_validate','/api/restore/cancel':'restore_cancel','/api/restore/execute':'restore_execute'}
     EXTRA={'/api/capabilities','/api/backup/start','/api/execution/status','/api/history',
            '/api/history/detail','/api/history/clear','/api/history/download','/api/restore/readiness'}
 
@@ -56,7 +56,7 @@ class QnapWeb:
             if path=='/api/capabilities' and method=='GET':
                 info=self.client.request('info',{})
                 return respond('200 OK',{'backup_create':bool(info['authenticated'] and info['location'] and not info['recovery_required'] and not info.get('restore_review') and not info.get('restore_preparation')),
-                    'backup_overwrite':False,'restore_execute':bool(info['authenticated'] and info['location'] and not info['recovery_required'] and not info.get('restore_review')),'snapshot_management':False,'archive_delete':False,'archive_validation':bool(info['authenticated'] and info['location'] and not info['recovery_required'] and not info.get('restore_review'))})
+                    'backup_overwrite':False,'restore_execute':bool(info['authenticated'] and info['location'] and not info['recovery_required'] and not info.get('restore_review')),'snapshot_management':False,'archive_delete':bool(info['authenticated'] and info['location'] and not info.get('busy') and not info['recovery_required'] and not info.get('restore_review') and not info.get('restore_preparation')),'archive_validation':bool(info['authenticated'] and info['location'] and not info['recovery_required'] and not info.get('restore_review'))})
             if path=='/api/backup/start' and method=='POST':
                 return respond('202 Accepted',self.client.request('backup',{'request':data,'timezone':self.web.settings.read()['timezone']}))
             if path=='/api/execution/status' and method=='GET':
