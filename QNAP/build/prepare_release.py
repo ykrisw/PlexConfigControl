@@ -124,7 +124,11 @@ def prepare(destination):
     code = builder.read_text()
     anchor = "    (project/'shared').mkdir()"
     assert code.count(anchor)==1
-    builder.write_text(code.replace(anchor, anchor+"\n    copytree(ROOT/'deploy/qnap/qpkg/icons',project/'icons')"))
+    code = code.replace(anchor, anchor+"\n    copytree(ROOT/'deploy/qnap/qpkg/icons',project/'icons')")
+    old_scope = "snapshot Backup and journaled subtree Restore enabled; overwrite and archive deletion disabled"
+    assert code.count(old_scope) == 1
+    builder.write_text(code.replace(old_scope,
+                                    "snapshot Backup, journaled subtree Restore and archive deletion enabled; overwrite disabled"))
     print("QNAP sources, frontend guards and JavaScript syntax: OK")
     return destination
 

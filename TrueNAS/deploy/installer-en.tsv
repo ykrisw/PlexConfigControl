@@ -143,6 +143,8 @@ Nie można potwierdzić istniejącego wolumenu ustawień PlexConfigControl.	The 
 Plik poprzedniej aktualizacji wymaga sprawdzenia przez administratora.	The previous update record requires administrator review.
 Plik poprzedniej aktualizacji nie pasuje do tej instalacji.	The previous update record does not match this installation.
 Wykryto przerwaną aktualizację. Wpisz tak, aby uruchomić poprzednią wersję:	An interrupted update was detected. Type yes to start the previous version:
+Wykryto niedokończone zapisywanie metadanych. Wpisz tak, aby dokończyć aktualizację:	The application metadata update was interrupted. Type yes to finish the update:
+Dokończ aktualizację instalatorem tej samej wersji PlexConfigControl.	Finish the update using the installer for the same PlexConfigControl version.
 Poprzednia wersja PlexConfigControl działa. Uruchom kreator ponownie, aby ją zaktualizować.	The previous PlexConfigControl version is running. Restart the wizard to update it.
 Uruchom PlexConfigControl w TrueNAS Apps przed aktualizacją.	Start PlexConfigControl in TrueNAS Apps before updating.
 Obraz Plexa zmienił się od instalacji. Ta aktualizacja wymaga zgodnego Plex SQLite.	The Plex image changed after installation. This update requires the matching Plex SQLite.

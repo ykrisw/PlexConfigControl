@@ -48,10 +48,12 @@ class HostUpdateTests(unittest.TestCase):
         self.stack.enter_context(patch.object(update, 'detect_plex_runtime',
                                             return_value=('plex@sha256:fixture', '3.53.3', 'id', 'image')))
         self.stack.enter_context(patch.object(update, '_inspect_images'))
-        self.stack.enter_context(patch.object(update, '_check_running_images'))
-        self.stack.enter_context(patch.object(update, 'prune_unused'))
-        self.stack.enter_context(patch.object(update.subprocess, 'run'))
-        self.stack.enter_context(patch('builtins.input', return_value='tak'))
+        self.images = ['sha256:' + digit * 64 for digit in ('1', '2')]
+        self.running_images = self.stack.enter_context(patch.object(
+            update, '_check_running_images', return_value=self.images))
+        self.prune = self.stack.enter_context(patch.object(update, 'prune_unused'))
+        self.build = self.stack.enter_context(patch.object(update.subprocess, 'run'))
+        self.confirm = self.stack.enter_context(patch('builtins.input', return_value='tak'))
         self.ready = self.stack.enter_context(patch.object(update, '_ready'))
         self.set_operation('IDLE')
         with sqlite3.connect(self.state / 'execution.sqlite3') as database:
@@ -91,6 +93,7 @@ class HostUpdateTests(unittest.TestCase):
         source = versions / previous_version
         (source / 'templates/rendered').mkdir(parents=True)
         (source / 'app.yaml').write_text(yaml.safe_dump({'version': previous_version}))
+        self.regenerate = Mock(return_value=None)
 
         def active_metadata():
             return yaml.safe_load(metadata.read_text())
@@ -108,7 +111,7 @@ class HostUpdateTests(unittest.TestCase):
         def middleware(command, **_):
             method = command[3] if command[2] == '--job' else command[2]
             if method == 'app.metadata.generate':
-                result = None
+                result = self.regenerate()
             elif method == 'app.query':
                 result = [{'name': update.APP, **active_metadata()}]
             else:
@@ -165,6 +168,68 @@ class HostUpdateTests(unittest.TestCase):
 
         update._update(self.api)
         self.assert_final_metadata(metadata, versions)
+
+    def test_metadata_generation_failure_resumes_without_replacing_images(self):
+        metadata, versions = self.setup_metadata('1.6.4-rc.1')
+        before = metadata.read_bytes()
+        self.regenerate.side_effect = [InstallError('metadata generation unavailable'), None, None]
+        with self.assertRaisesRegex(InstallError, 'version metadata could not be confirmed'):
+            update._update(self.api)
+        saved = json.loads(self.record.read_text())
+        self.assertEqual(saved, {
+            'previous': self.old, 'candidate': self.compose,
+            'metadata': {'version': '1.6.4', 'images': self.images},
+        })
+        self.assertEqual(self.record.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(metadata.read_bytes(), before)
+        self.prune.assert_called_once_with(update.compose_images(self.old))
+
+        with self.assertRaisesRegex(InstallError, 'przerwaną aktualizację'):
+            update._update(self.api, check_only=True)
+        update._update(self.api)
+        self.assert_final_metadata(metadata, versions)
+        self.assertEqual(self.compose, saved['candidate'])
+        self.build.assert_called_once()
+        self.api.stop.assert_called_once()
+        self.api.start.assert_called_once()
+        self.api.configure.assert_called_once()
+        self.assertEqual(self.prune.call_args.args, (update.compose_images(saved['candidate']),))
+
+    def test_interruption_after_metadata_confirmation_leaves_retryable_record(self):
+        metadata, versions = self.setup_metadata('1.6.3')
+        self.regenerate.return_value = None
+        with patch.object(update, '_clear_record', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            update._update(self.api)
+        self.assertTrue(self.record.exists())
+        self.assertEqual(yaml.safe_load(metadata.read_text())['version'], '1.6.4')
+
+        update._update(self.api)
+        self.assert_final_metadata(metadata, versions)
+        self.build.assert_called_once()
+        self.api.configure.assert_called_once()
+
+    def test_metadata_resume_rejects_changes_without_clearing_record(self):
+        self.setup_metadata('1.6.3')
+        self.regenerate.side_effect = InstallError('metadata generation unavailable')
+        with self.assertRaises(InstallError):
+            update._update(self.api)
+        original = self.record.read_bytes()
+        for config, images, version, status in (
+            (self.old, self.images, '1.6.4', 'RUNNING'),
+            (self.compose, ['sha256:' + '3' * 64, self.images[1]], '1.6.4', 'RUNNING'),
+            (self.compose, self.images, '1.6.5', 'RUNNING'),
+            (self.compose, self.images, '1.6.4', 'STOPPED'),
+        ):
+            with self.subTest(images=images, version=version, status=status):
+                self.running_images.return_value = images
+                self.status = status
+                with patch.object(update, 'APP_VERSION', version), patch.object(self, 'compose', config):
+                    with self.assertRaises(InstallError):
+                        update._update(self.api)
+                self.assertEqual(self.record.read_bytes(), original)
+        self.api.brand_icon.assert_called_once()
+        self.build.assert_called_once()
+        self.api.configure.assert_called_once()
 
     def test_update_changes_only_images_and_clears_recovery_record(self):
         update._update(self.api)
@@ -239,7 +304,7 @@ class HostUpdateTests(unittest.TestCase):
         self.assertFalse(self.record.exists())
 
     def test_old_unhealthy_panel_does_not_prevent_a_verified_new_start(self):
-        self.ready.side_effect=[InstallError('old API TLS is unavailable'),None]
+        self.ready.side_effect=[InstallError('old API TLS is unavailable'),None,None]
         update._update(self.api)
         self.assertEqual(self.status,'RUNNING')
         self.assertFalse(self.record.exists())
