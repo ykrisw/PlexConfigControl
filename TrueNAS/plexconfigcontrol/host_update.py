@@ -11,6 +11,7 @@ import subprocess
 from types import SimpleNamespace
 from uuid import uuid4
 
+from . import APP_VERSION
 from .host_install import APP, APPS_MOUNT, InstallError, LocalMiddleware, _ready, require_truenas_version
 from .image_cleanup import prune_unused, compose_images
 from .locking import OperationBusy, operation_lock
@@ -94,15 +95,21 @@ def _ensure_repair_state():
             raise InstallError('Application execution records require review')
 
 
-def _write_record(path, previous, candidate):
+def _write_record(path, previous, candidate, *, metadata=None):
+    saved = {'previous': previous, 'candidate': candidate}
+    if metadata is not None:
+        saved['metadata'] = metadata
     temporary = path.with_name(f'.{RECORD}.{uuid4().hex}')
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            json.dump({'previous': previous, 'candidate': candidate}, stream)
+            json.dump(saved, stream)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temporary, path, follow_symlinks=False)
+        if metadata is None:
+            os.link(temporary, path, follow_symlinks=False)
+        else:
+            os.replace(temporary, path)
         _sync_parent(path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -189,13 +196,34 @@ def _inspect_images(compose):
 
 
 def _check_running_images(compose):
-    for name, expected in zip(REPOSITORIES, _inspect_images(compose), strict=True):
+    images = _inspect_images(compose)
+    for name, expected in zip(REPOSITORIES, images, strict=True):
         containers = _docker('ps', '-q', '--no-trunc',
                              '--filter', f'label=com.docker.compose.project=ix-{APP}',
                              '--filter', f'label=com.docker.compose.service={name}')
         if (len(containers) != 1
                 or _docker('inspect', '--type', 'container', '--format', '{{.Image}}', containers[0]) != [expected]):
             raise InstallError('Uruchomione kontenery PlexConfigControl nie odpowiadają zapisanym obrazom.')
+    return images
+
+
+def _finish_metadata(api, record, candidate, metadata, endpoint):
+    if metadata['version'] != APP_VERSION:
+        raise InstallError('Dokończ aktualizację instalatorem tej samej wersji PlexConfigControl.')
+    with operation_lock(STATE):
+        _ensure_no_app_job(api)
+        _ensure_idle()
+        if api.call('app.config', APP) != candidate:
+            raise InstallError('Konfiguracja w TrueNAS zmieniła się poza kreatorem. Wymaga sprawdzenia.')
+        if _installed(api) != 'RUNNING':
+            raise InstallError('Uruchom PlexConfigControl w TrueNAS Apps przed aktualizacją.')
+        _ready(endpoint)
+        if _check_running_images(candidate) != metadata['images']:
+            raise InstallError('Uruchomione kontenery PlexConfigControl nie odpowiadają zapisanym obrazom.')
+        api.brand_icon()
+        _clear_record(record)
+    prune_unused(compose_images(candidate))
+    print(f'PlexConfigControl zaktualizowany. Otwórz https://{endpoint.host_ip}:{endpoint.host_port}')
 
 
 def _approve(prompt):
@@ -226,6 +254,10 @@ def _update(api, *, check_only=False):
         saved = json.loads(record.read_text(encoding='utf-8'))
         if any(_details(saved[key])[0] != record for key in ('previous', 'candidate')):
             raise InstallError('Plik poprzedniej aktualizacji nie pasuje do tej instalacji.')
+        if 'metadata' in saved:
+            _approve('Wykryto niedokończone zapisywanie metadanych. Wpisz tak, aby dokończyć aktualizację: ')
+            _finish_metadata(api, record, saved['candidate'], saved['metadata'], endpoint)
+            return
         _approve('Wykryto przerwaną aktualizację. Wpisz tak, aby uruchomić poprzednią wersję: ')
         _inspect_images(saved['previous'])
         _recover(api, record, saved['previous'], saved['candidate'], endpoint)
@@ -275,7 +307,7 @@ def _update(api, *, check_only=False):
         _configure(api, candidate)
         api.start()
         _ready(endpoint)
-        _check_running_images(candidate)
+        images = _check_running_images(candidate)
     except (Exception, KeyboardInterrupt):
         if not record.exists():
             raise
@@ -286,11 +318,11 @@ def _update(api, *, check_only=False):
             raise InstallError('Nie potwierdzono powrotu do poprzedniej wersji. Uruchom ponownie ten sam kreator.') from None
         prune_unused(compose_images(previous))
         raise InstallError('Aktualizacja nie powiodła się. Poprzednia wersja działa.') from None
-    _clear_record(record)
-    prune_unused(compose_images(candidate))
-    if hasattr(api, 'brand_icon'):
-        api.brand_icon()
-    print(f'PlexConfigControl zaktualizowany. Otwórz https://{endpoint.host_ip}:{endpoint.host_port}')
+    # From this point the candidate stays installed. A failure must resume
+    # metadata for these exact images instead of rolling back or rebuilding.
+    metadata = {'version': APP_VERSION, 'images': images}
+    _write_record(record, previous, candidate, metadata=metadata)
+    _finish_metadata(api, record, candidate, metadata, endpoint)
 
 
 def run_update(*, check_only=False):
