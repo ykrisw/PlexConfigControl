@@ -154,7 +154,7 @@ jobs:
       - name: Verify 1.6.3 state across candidate panel image replacement
         run: |
           baseline="$(mktemp -d)"
-          git archive 6e512ebadbcc53db8b19908776a7875e5345dd6e:TrueNAS | tar -xf - -C "$baseline"
+          git -C .. archive 6e512ebadbcc53db8b19908776a7875e5345dd6e:TrueNAS | tar -xf - -C "$baseline"
           docker build -t plexconfigcontrol:baseline-1.6.3 "$baseline"
           python tests/container_smoke.py --upgrade-from plexconfigcontrol:baseline-1.6.3
       - name: Verify candidate browser and touch interfaces
@@ -279,3 +279,30 @@ jobs:
           path: QNAP/qnap-release/
           retention-days: 90
           if-no-files-found: error
+  verify-downloads:
+    needs: [package, qnap-package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PlexConfigControl-TrueNAS-1.6.4-preview.1
+          path: truenas
+      - uses: actions/download-artifact@v4
+        with:
+          name: PlexConfigControl-QNAP-1.6.4-preview.1
+          path: qnap
+      - name: Verify the retrieved installers and report SHA-256
+        working-directory: .
+        run: |
+          (cd truenas && sha256sum --strict --check SHA256SUMS)
+          (cd qnap && sha256sum --strict --check SHA256SUMS_QNAP)
+          unzip -tq truenas/PlexConfigControl_TrueNAS_x86-64v1.6.4-preview.1.zip
+          {
+            echo '### Verified installer SHA-256'
+            echo '```text'
+            cat truenas/SHA256SUMS qnap/SHA256SUMS_QNAP
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=TrueNAS installer SHA-256::$(cat truenas/SHA256SUMS)"
+          echo "::notice title=QNAP installer SHA-256::$(cat qnap/SHA256SUMS_QNAP)"
