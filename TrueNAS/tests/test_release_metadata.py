@@ -6,19 +6,20 @@ import tempfile
 import tomllib
 import unittest
 from xml.etree import ElementTree as ET
-from plexconfigcontrol import __version__
+from plexconfigcontrol import APP_VERSION, __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseMetadataTests(unittest.TestCase):
     def test_application_panel_and_qnap_control_metadata_match_release(self):
-        self.assertEqual(__version__, '1.6.3')
+        self.assertEqual(__version__, '1.6.4rc1')
+        self.assertEqual(APP_VERSION, '1.6.4-rc.1')
         self.assertEqual(tomllib.loads((ROOT/'pyproject.toml').read_text(encoding="utf-8"))['project']['version'], __version__)
         settings = (ROOT/'plexconfigcontrol/static/settings-view.mjs').read_text(encoding="utf-8")
-        self.assertIn("'[data-version]':'1.6.3'", settings)
+        self.assertIn("'[data-version]':'1.6.4 Preview 1'", settings)
         cfg = (ROOT.parent/'QNAP/build/qpkg/qpkg.cfg').read_text(encoding="utf-8")
-        self.assertEqual(re.search(r'^QPKG_VER="([^"]+)"',cfg,re.M)[1], '1.6.3')
+        self.assertEqual(re.search(r'^QPKG_VER="([^"]+)"',cfg,re.M)[1], APP_VERSION)
         self.assertEqual(re.search(r'^QPKG_AUTHOR="([^"]+)"',cfg,re.M)[1], 'Krzysztof Wojciechowski')
 
     def test_app_center_feed_preserves_identity_version_author_and_description(self):

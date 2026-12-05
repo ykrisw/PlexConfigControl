@@ -38,7 +38,8 @@ def build(output):
             bundle = output / 'PlexConfigControl Setup.app'
             info = bundle / 'Contents/Info.plist'
             data = plistlib.loads(info.read_bytes())
-            data.update(CFBundleVersion='1.6.3', CFBundleShortVersionString='1.6.3')
+            data.update(CFBundleVersion='1.6.4', CFBundleShortVersionString='1.6.4',
+                        CFBundleGetInfoString='PlexConfigControl 1.6.4 Preview 1')
             info.write_bytes(plistlib.dumps(data))
             subprocess.run(['codesign','--force','--deep','--sign','-',str(bundle)],check=True)
 
