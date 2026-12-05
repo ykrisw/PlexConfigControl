@@ -9,6 +9,7 @@ from plexconfigcontrol.archives import REQUIRED, InvalidArchive, validate_archiv
 from plexconfigcontrol.history import History
 from plexconfigcontrol.state import StateStore
 from plexconfigcontrol.operations import Phase
+from plexconfigcontrol.backup_plan import plan_backup
 from plexconfigcontrol.restore_validation import RestoreValidation
 from plexconfigcontrol.progress import Progress
 from plexconfigcontrol.locking import OperationBusy
@@ -94,6 +95,40 @@ class RestoreValidationTests(unittest.TestCase):
                 self.assertEqual(op.validation_details['reason'],'Archive is unavailable or unreadable')
                 self.assertNotIn(d,str(op.validation_details))
             self.assertNotIn('private-path',str(history.detail(history.list()[0]['id'])))
+
+    def test_reporting_failure_after_validation_releases_operation(self):
+        for component in ('history', 'progress'):
+            with self.subTest(component=component), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                backup = root/'backup'
+                backup.mkdir()
+                state = root/'state'
+                with tarfile.open(backup/NAME, 'w:gz') as archive:
+                    for name in REQUIRED:
+                        member = tarfile.TarInfo(name)
+                        member.size = 4
+                        archive.addfile(member, io.BytesIO(b'test'))
+                store = StateStore(state)
+                history = History(state)
+                service = RestoreValidation(backup, state, store, history)
+                update = service.progress.update
+
+                def progress(stage, *args, **kwargs):
+                    if stage in ('WAITING_FOR_PLEX_STOP', 'FAILED'):
+                        raise OSError('progress write failed')
+                    return update(stage, *args, **kwargs)
+
+                failure = (patch.object(history, 'add', side_effect=OSError('history write failed'))
+                           if component == 'history' else patch.object(service.progress, 'update', side_effect=progress))
+                with failure, self.assertRaisesRegex(OSError, f'{component} write failed'):
+                    service.validate(NAME)
+
+                with store.transaction() as operation:
+                    self.assertEqual(operation.phase, Phase.FAILED)
+                    self.assertIsNone(operation.archive_identity)
+                    self.assertEqual(operation.validation_details['status'], 'FAILED')
+                self.assertEqual(plan_backup(backup, state)['archive_count'], 1)
+                self.assertEqual(service.validate(NAME)['phase'], 'WAITING_FOR_PLEX_STOP')
     def test_invalid_archive_leaves_no_active_validation(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d); backup=root/'backup'; backup.mkdir(); (backup/NAME).write_bytes(b'broken')

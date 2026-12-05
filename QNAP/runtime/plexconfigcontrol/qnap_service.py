@@ -646,7 +646,8 @@ class QnapBackupService:
                     self.current['publishing']=False;self._save();self._finish(False,'Interrupted backup archive fully reverified; original operation remains failed',reconciled=True)
                     return
                 self._remove_owned_temporary(path)
-                self.current['publishing']=False;self._save()
+                self.current.update(publishing=False, published_identity=None)
+                self._save()
             self._finish(False,'Interrupted backup cleanup completed; create a fresh backup')
         except BaseException as error:
             self.current.update(error=str(error) if isinstance(error,(QnapServiceError,QnapApiError,QnapRestoreError)) else type(error).__name__)
