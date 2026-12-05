@@ -30,12 +30,12 @@ class BrandingTests(unittest.TestCase):
         app_branding.install_icon(regenerate)
         after = yaml.safe_load(self.path.read_text())
         self.assertTrue(after['metadata']['icon'].startswith('data:image/svg+xml;base64,'))
-        self.assertEqual(after['version'], '1.6.4-rc.1')
-        self.assertEqual(after['human_version'], '1.6.4-rc.1')
-        self.assertEqual(after['metadata']['app_version'], '1.6.4-rc.1')
+        self.assertEqual(after['version'], '1.6.4')
+        self.assertEqual(after['human_version'], '1.6.4')
+        self.assertEqual(after['metadata']['app_version'], '1.6.4')
         self.assertEqual(after['metadata']['name'], self.original['metadata']['name'])
         self.assertEqual(after['portals'], self.original['portals'])
-        self.assertEqual((self.path.parent/'versions/1.6.4-rc.1/user_config.yaml').read_text(), self.compose)
+        self.assertEqual((self.path.parent/'versions/1.6.4/user_config.yaml').read_text(), self.compose)
         self.assertEqual((self.source/'user_config.yaml').read_text(), self.compose)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         regenerate.assert_called_once()
@@ -48,7 +48,7 @@ class BrandingTests(unittest.TestCase):
         self.assertEqual((self.source/'user_config.yaml').read_text(), self.compose)
 
     def test_existing_different_target_config_is_not_overwritten(self):
-        target = self.path.parent / 'versions/1.6.4-rc.1'
+        target = self.path.parent / 'versions/1.6.4'
         (target/'templates/rendered').mkdir(parents=True)
         (target/'user_config.yaml').write_text('other configuration')
         before = self.path.read_bytes()
@@ -65,3 +65,16 @@ class BrandingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app_branding.install_icon(Mock())
         self.assertEqual(target.read_bytes(), before)
+
+    def test_only_the_accepted_preview_can_migrate_to_final(self):
+        for previous, target in (('1.6.4-rc.2', '1.6.4'), ('1.6.4-rc.1', '1.6.5')):
+            with self.subTest(previous=previous, target=target):
+                before = yaml.safe_dump({**self.original, 'version': previous}).encode()
+                self.path.write_bytes(before)
+                regenerate = Mock()
+                with patch.object(app_branding, 'VERSION', target):
+                    with self.assertRaisesRegex(ValueError, 'Unexpected custom application version'):
+                        app_branding.install_icon(regenerate)
+                self.assertEqual(self.path.read_bytes(), before)
+                self.assertFalse((self.source.parent / target).exists())
+                regenerate.assert_not_called()

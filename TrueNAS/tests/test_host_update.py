@@ -5,10 +5,13 @@ import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import yaml
+from plexconfigcontrol import app_branding
 from plexconfigcontrol import host_update as update
-from plexconfigcontrol.host_install import InstallError
+from plexconfigcontrol.host_install import InstallError, LocalMiddleware
 from plexconfigcontrol.locking import operation_lock
 
 
@@ -36,10 +39,11 @@ class HostUpdateTests(unittest.TestCase):
         self.api.stop.side_effect = lambda: self.set_status('STOPPED')
         self.api.start.side_effect = lambda: self.set_status('RUNNING')
         self.api.configure.side_effect = self.configure
-        self.stack.enter_context(patch.object(update, '_zfs', side_effect=[
-            ('pool/ix-apps', update.APPS_MOUNT),
-            ('pool/ix-apps/app_mounts/plexconfigcontrol/state', str(self.state)),
-        ]))
+        mounts = {
+            update.APPS_MOUNT: ('pool/ix-apps', update.APPS_MOUNT),
+            str(self.state): ('pool/ix-apps/app_mounts/plexconfigcontrol/state', str(self.state)),
+        }
+        self.stack.enter_context(patch.object(update, '_zfs', side_effect=lambda _, path: mounts[path]))
         self.stack.enter_context(patch.object(update, '_details', return_value=(self.record, self.endpoint)))
         self.stack.enter_context(patch.object(update, 'detect_plex_runtime',
                                             return_value=('plex@sha256:fixture', '3.53.3', 'id', 'image')))
@@ -76,6 +80,91 @@ class HostUpdateTests(unittest.TestCase):
         self.assertEqual(self.status, 'STOPPED')
         self.compose = copy.deepcopy(compose)
         return {'name': update.APP, 'custom_app': True}
+
+    def setup_metadata(self, previous_version):
+        metadata = self.state.parent / 'metadata.yaml'
+        metadata.write_text(yaml.safe_dump({
+            'custom_app': True, 'version': previous_version, 'human_version': previous_version,
+            'metadata': {'app_version': previous_version},
+        }))
+        versions = metadata.parent / 'versions'
+        source = versions / previous_version
+        (source / 'templates/rendered').mkdir(parents=True)
+        (source / 'app.yaml').write_text(yaml.safe_dump({'version': previous_version}))
+
+        def active_metadata():
+            return yaml.safe_load(metadata.read_text())
+
+        def write_compose(compose):
+            active = versions / active_metadata()['version']
+            for path in ('user_config.yaml', 'templates/rendered/docker-compose.yaml'):
+                (active / path).write_text(yaml.safe_dump(compose))
+
+        def configure(compose):
+            result = self.configure(compose)
+            write_compose(compose)
+            return result
+
+        def middleware(command, **_):
+            method = command[3] if command[2] == '--job' else command[2]
+            if method == 'app.metadata.generate':
+                result = None
+            elif method == 'app.query':
+                result = [{'name': update.APP, **active_metadata()}]
+            else:
+                self.assertEqual(method, 'app.config')
+                result = yaml.safe_load((versions / active_metadata()['version'] / 'user_config.yaml').read_text())
+            return SimpleNamespace(stdout=json.dumps(result))
+
+        write_compose(self.old)
+        self.api.configure.side_effect = configure
+        self.api.brand_icon.side_effect = LocalMiddleware(middleware).brand_icon
+        self.stack.enter_context(patch.object(app_branding, 'METADATA', metadata))
+        return metadata, versions
+
+    def assert_final_metadata(self, metadata, versions):
+        current = yaml.safe_load(metadata.read_text())
+        self.assertEqual(current['version'], '1.6.4')
+        self.assertEqual(current['human_version'], '1.6.4')
+        self.assertEqual(current['metadata']['app_version'], '1.6.4')
+        destination = versions / '1.6.4'
+        for name in ('user_config.yaml', 'templates/rendered/docker-compose.yaml'):
+            self.assertEqual(yaml.safe_load((destination / name).read_text()), self.compose)
+        self.assertEqual(yaml.safe_load((destination / 'app.yaml').read_text())['app_version'], '1.6.4')
+        self.assertEqual(self.status, 'RUNNING')
+        self.assertFalse(self.record.exists())
+
+    def test_stable_upgrade_registers_final_metadata(self):
+        metadata, versions = self.setup_metadata('1.6.3')
+        update._update(self.api)
+        self.assert_final_metadata(metadata, versions)
+
+    def test_preview_upgrade_registers_final_metadata(self):
+        metadata, versions = self.setup_metadata('1.6.4-rc.1')
+        update._update(self.api)
+        self.assert_final_metadata(metadata, versions)
+
+    def test_preview_interrupted_update_recovers_and_can_be_retried(self):
+        metadata, versions = self.setup_metadata('1.6.4-rc.1')
+        before = metadata.read_bytes()
+        candidate = copy.deepcopy(self.old)
+        candidate['services']['panel']['image'] = 'plexconfigcontrol:update-fixture'
+        update._write_record(self.record, self.old, candidate)
+        self.api.stop()
+        self.api.configure(candidate)
+        with self.assertRaisesRegex(InstallError, 'przerwaną aktualizację'):
+            update._update(self.api, check_only=True)
+        self.assertEqual(self.compose, candidate)
+        self.assertTrue(self.record.exists())
+
+        update._update(self.api)
+        self.assertEqual(self.compose, self.old)
+        self.assertEqual(metadata.read_bytes(), before)
+        self.assertFalse(self.record.exists())
+        self.api.brand_icon.assert_not_called()
+
+        update._update(self.api)
+        self.assert_final_metadata(metadata, versions)
 
     def test_update_changes_only_images_and_clears_recovery_record(self):
         update._update(self.api)
