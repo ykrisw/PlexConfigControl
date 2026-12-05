@@ -58,13 +58,13 @@ def png():
     return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',2,2,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b'\x00'+b'\xff\x00\x00'*2+b'\x00'+b'\x00\xff\x00'*2))+chunk(b'IEND',b'')
 
 
-def audit(package,expected):
+def audit(package,expected,upgrade_from=None):
     digest=hashlib.sha256(package.read_bytes()).hexdigest()
     if expected and digest!=expected:raise ValueError('Package checksum mismatch')
     print('Package SHA-256:',digest,flush=True)
     with tempfile.TemporaryDirectory(prefix='pcc-native-qa-') as folder:
         outer=Path(folder);outer.chmod(0o755)
-        root=outer/'PCC';root.mkdir(mode=0o755);extract(package,root)
+        root=outer/'PCC';root.mkdir(mode=0o755);extract(upgrade_from or package,root)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         runtime_log=outer/'runtime.log'
@@ -125,9 +125,21 @@ def audit(package,expected):
             for path in (root/'var/panel').glob('*.sqlite3'):assert path.stat().st_uid==uid,path.name
             assert (root/'var/panel/profile-photo.lock').stat().st_uid==uid
             print('Setup, panel login, native IPC, static assets, profile upload and durable event queue: PASS',flush=True)
-            stop(process);process=start();ready(process)
+            stop(process)
+            if upgrade_from is not None:
+                candidate = outer/'candidate'
+                candidate.mkdir(mode=0o755)
+                extract(package, candidate)
+                # Replace the package payload at the same location, retaining
+                # its existing var tree as on an in-place update.
+                (root/'var').rename(candidate/'var')
+                root.rename(outer/'previous')
+                candidate.rename(root)
+            process=start();ready(process)
             status,_,body=request('/api/session',cookie=cookie);assert status==200,(status,body[:200])
             status,_,body=request('/api/account/photo/status',cookie=cookie);assert status==200 and json.loads(body)['present'] is True
+            if upgrade_from is not None:
+                print('Package payload upgrade: previous session and profile survived the update: PASS', flush=True)
             status,_,body=request('/api/login','POST',{'password':'wrong-fixture-password'})
             assert status==401,(status,body[:200])
             photo_status=json.loads(request('/api/account/photo/status',cookie=cookie)[2])
@@ -219,5 +231,7 @@ if __name__=='__main__':
         raise SystemExit('Run only as root on a disposable GitHub Actions Linux runner, never on a NAS.')
     if len(sys.argv)==6 and sys.argv[1]=='--supervise-fixture':fixture_supervisor(Path(sys.argv[2]),int(sys.argv[3]))
     else:
-        parser=argparse.ArgumentParser();parser.add_argument('package',type=Path);parser.add_argument('--expected-sha256');args=parser.parse_args()
-        audit(args.package.resolve(),args.expected_sha256)
+        parser=argparse.ArgumentParser();parser.add_argument('package',type=Path);parser.add_argument('--expected-sha256')
+        parser.add_argument('--upgrade-from', type=Path)
+        args=parser.parse_args()
+        audit(args.package.resolve(),args.expected_sha256,args.upgrade_from)

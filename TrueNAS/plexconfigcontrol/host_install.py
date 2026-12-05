@@ -110,9 +110,9 @@ class LocalMiddleware:
         def regenerate():
             self._call('app.metadata.generate', (), job=True)
             rows = self.call('app.query', [['name', '=', APP]])
-            from . import __version__
-            if (len(rows) != 1 or rows[0]['version'] != __version__
-                    or rows[0]['metadata'].get('app_version') != __version__
+            from . import APP_VERSION
+            if (len(rows) != 1 or rows[0]['version'] != APP_VERSION
+                    or rows[0]['metadata'].get('app_version') != APP_VERSION
                     or self.call('app.config', APP) != previous):
                 raise ValueError('TrueNAS version or configuration verification failed')
         try:

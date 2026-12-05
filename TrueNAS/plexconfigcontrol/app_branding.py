@@ -6,7 +6,7 @@ import stat
 import tempfile
 import re
 import shutil
-from . import __version__ as VERSION
+from . import APP_VERSION as VERSION
 
 APP = 'plexconfigcontrol'
 METADATA = Path('/mnt/.ix-apps/app_configs') / APP / 'metadata.yaml'
@@ -14,7 +14,7 @@ LOGO = Path(__file__).with_name('static') / 'pcc-logo.svg'
 
 
 def _prepare_version(path, previous, icon):
-    if not isinstance(previous, str) or not re.fullmatch(r'\d+(?:\.\d+){1,3}', previous):
+    if not isinstance(previous, str) or (previous != VERSION and not re.fullmatch(r'\d+(?:\.\d+){1,3}', previous)):
         raise ValueError('Unexpected custom application version')
     versions = path.parent / 'versions'
     source, target = versions / previous, versions / VERSION

@@ -1,4 +1,5 @@
 """Run only on a disposable Docker CI runner, never on the user's NAS."""
+import argparse
 import http.client
 import io
 import json
@@ -17,18 +18,20 @@ def docker(*args,**kwargs):
     return subprocess.check_output(['docker',*args],text=True,**kwargs).strip()
 
 
-def main():
+def main(upgrade_from=None):
     name='pcc-smoke-'+uuid.uuid4().hex[:12]
     volume=name+'-state'
     password='ci-test-only-password'
     environment=dict(os.environ,PCC_BOOTSTRAP_VERIFIER=password_verifier(password))
     docker('volume','create',volume)
-    try:
+    def start(image):
         docker('run','-d','--name',name,'--read-only','--cap-drop=ALL',
                '--security-opt=no-new-privileges:true','--tmpfs','/tmp:rw,noexec,nosuid,size=64m',
                '-p','127.0.0.1::8443','-v',volume+':/var/lib/plexconfigcontrol',
                '-e','PCC_PUBLIC_HOST=127.0.0.1','-e','PCC_BOOTSTRAP_VERIFIER',
-               'plexconfigcontrol:test',env=environment)
+               image,env=environment)
+    try:
+        start(upgrade_from or 'plexconfigcontrol:test')
         port=int(json.loads(docker('inspect',name))[0]['NetworkSettings']['Ports']['8443/tcp'][0]['HostPort'])
         with tempfile.TemporaryDirectory() as temporary:
             cert=Path(temporary)/'panel.crt'
@@ -75,7 +78,11 @@ def main():
             assert status==200;photo_revision=json.loads(data)['revision']
             status,headers,photo=request('/api/account/photo',session=session)
             assert status==200 and headers['Content-Type']=='image/png' and photo.startswith(b'\x89PNG')
-            docker('restart',name)
+            if upgrade_from:
+                docker('rm','-f',name)
+                start('plexconfigcontrol:test')
+            else:
+                docker('restart',name)
             # Docker can allocate a different random host port after restart.
             port=int(json.loads(docker('inspect',name))[0]['NetworkSettings']['Ports']['8443/tcp'][0]['HostPort'])
             wait_ready()
@@ -90,6 +97,8 @@ def main():
             assert request('/api/logout','POST',{},session,csrf)[0]==200
             assert request('/api/session',session=session)[0]==401
             assert docker('exec',name,'python','-m','plexconfigcontrol.healthcheck')==''
+            if upgrade_from:
+                print('Container upgrade: sessions, settings, photo and TLS identity survived image replacement')
         print('Container HTTPS, auth, session/settings/photo persistence and disabled host operations: OK')
         return 0
     except BaseException:
@@ -101,4 +110,7 @@ def main():
         subprocess.run(['docker','volume','rm',volume],check=False,stdout=subprocess.DEVNULL)
 
 
-if __name__=='__main__': raise SystemExit(main())
+if __name__=='__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--upgrade-from', help='Local image to start before replacing it with plexconfigcontrol:test')
+    raise SystemExit(main(parser.parse_args().upgrade_from))
