@@ -1,5 +1,6 @@
 """Restore prevalidation without stopping Plex or changing its configuration."""
 import os
+import sqlite3
 import stat
 import threading
 from pathlib import Path
@@ -117,14 +118,19 @@ class RestoreValidation:
             reason=(str(error) if isinstance(error,InvalidArchive) else
                     'Archive is unavailable or unreadable' if isinstance(error,OSError) else
                     'Archive validation could not be completed')
-            try: self.progress.update('FAILED')
-            except ValueError: pass
             with self.store.transaction() as operation:
-                if operation.phase==Phase.VALIDATING:
-                    operation.phase=Phase.FAILED
+                operation.phase=Phase.FAILED
+                operation.archive_identity=None
                 operation.validation_details={'archive':name,'status':'FAILED','reason':reason}
-            self.history.add('ARCHIVE_VALIDATION','FAILED',
-                             reason+'. Plex configuration was not modified.',name)
+            try:
+                self.progress.update('FAILED')
+            except (ValueError, OSError, sqlite3.Error):
+                pass
+            try:
+                self.history.add('ARCHIVE_VALIDATION','FAILED',
+                                 reason+'. Plex configuration was not modified.',name)
+            except (OSError, sqlite3.Error):
+                pass
             raise
 
     def cancel(self):

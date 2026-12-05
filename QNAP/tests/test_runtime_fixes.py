@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.environ['PCC_QNAP_SOURCE'])
 from plexconfigcontrol.qnap_eventlog import LoggedPanelHistory, panel_event, flush_events
@@ -157,6 +157,34 @@ class Restore(unittest.TestCase):
     def test_coordinator_rejects_unrecorded_directory_pair(self):
         service=type('Service',(),{})();instance=restore.QnapRestore(service)
         with self.assertRaises(restore.QnapRestoreError):instance.move('LIVE','unrecorded')
+    def test_move_closes_parent_when_workspace_open_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            service = Service(root)
+            service.current = {'restore': {'original': None}}
+            instance = restore.QnapRestore(service)
+            with patch.object(instance, 'paths', return_value=(None, root/'Plex', root/'missing')):
+                with patch.object(restore.os, 'close', wraps=os.close) as close:
+                    with self.assertRaises(FileNotFoundError):
+                        instance.move('LIVE', 'previous')
+                    close.assert_called_once()
+
+    def test_review_can_retry_when_action_could_not_be_saved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            service = Service(Path(folder))
+            service.current = {'state': 'SUCCEEDED', 'restore': {'retained': True}}
+            service.auth_busy = False
+            service._save = Mock(side_effect=[OSError('state write failed'), None])
+            instance = restore.QnapRestore(service)
+            action = {'action': 'accept', 'confirmed': True}
+            with patch.object(restore.threading, 'Thread') as thread:
+                with self.assertRaises(OSError):
+                    instance.retained_action(action)
+                thread.assert_not_called()
+                self.assertFalse(service.busy)
+                self.assertEqual(instance.retained_action(action), {'accepted': True})
+                thread.return_value.start.assert_called_once()
+
     def test_native_directory_swap_and_verification(self):self.run_restore()
     def test_mount_failure_is_explicit_and_preserves_live(self):self.run_restore(True)
 
@@ -218,6 +246,46 @@ class Registration(unittest.TestCase):
         self.assertEqual(runner.call_count,1)
         self.assertEqual(runner.call_args.args[0][0],'/sbin/getcfg')
 
+
+
+class BackupRecovery(unittest.TestCase):
+    def test_missing_published_archive_does_not_keep_backup_blocked(self):
+        from plexconfigcontrol.qnap_service import QnapBackupService
+        from plexconfigcontrol.archive_store import file_identity
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            service = QnapBackupService.__new__(QnapBackupService)
+            service.mutex = threading.RLock()
+            service.busy = True
+            service.auth_busy = False
+            service.history = Mock()
+            service.clock = lambda: 0
+            service._save = Mock()
+            service._recover_snapshot = Mock()
+            service._binding = lambda: ({}, root)
+            temporary = root/'.pcc-fixture.tmp'
+            temporary.write_bytes(b'published archive bytes')
+            target = root/'PlexConfig_fixture.tar.gz'
+            os.link(temporary, target)
+            published_identity = file_identity(target.stat())
+            target.unlink()
+            service.current = {
+                'kind': 'BACKUP', 'state': 'RECOVERY_REQUIRED',
+                'archive': target.name, 'publishing': False, 'temporary': temporary.name,
+                'temporary_identity': [published_identity['device'], published_identity['inode']],
+                'published_identity': published_identity,
+            }
+
+            service._recover()
+
+            self.assertFalse(temporary.exists())
+            self.assertFalse(target.exists())
+            self.assertEqual(service.current['state'], 'FAILED')
+            self.assertIsNone(service.current.get('published_identity'))
+            service.history.add.assert_called_once()
+            self.assertEqual(service.history.add.call_args.args[:2], ('BACKUP', 'FAILED'))
+            service._idle()
 
 
 class ArchiveDeletion(unittest.TestCase):

@@ -382,13 +382,16 @@ class QnapRestore:
         if (source,target) not in moves:raise QnapRestoreError('Unrecorded Restore directory move')
         expected=self.record[moves[(source,target)]]
         installation,live,work=self.paths()
-        parent_fd=os.open(live.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW);work_fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        parent_fd=os.open(live.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try:
-            if [os.fstat(parent_fd).st_dev,os.fstat(parent_fd).st_ino]!=self.record['parent'] or [os.fstat(work_fd).st_dev,os.fstat(work_fd).st_ino]!=self.record['workspace_identity']:raise QnapRestoreError('Restore directory identity changed')
-            source_fd=parent_fd if source=='LIVE' else work_fd;target_fd=parent_fd if target=='LIVE' else work_fd
-            rename_held(source_fd,live.name if source=='LIVE' else source,target_fd,live.name if target=='LIVE' else target,
-                        expected_source=expected,workspace_fd=work_fd,workspace_identity=self.record['workspace_identity'])
-        finally:os.close(parent_fd);os.close(work_fd)
+            work_fd=os.open(work,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try:
+                if [os.fstat(parent_fd).st_dev,os.fstat(parent_fd).st_ino]!=self.record['parent'] or [os.fstat(work_fd).st_dev,os.fstat(work_fd).st_ino]!=self.record['workspace_identity']:raise QnapRestoreError('Restore directory identity changed')
+                source_fd=parent_fd if source=='LIVE' else work_fd;target_fd=parent_fd if target=='LIVE' else work_fd
+                rename_held(source_fd,live.name if source=='LIVE' else source,target_fd,live.name if target=='LIVE' else target,
+                            expected_source=expected,workspace_fd=work_fd,workspace_identity=self.record['workspace_identity'])
+            finally:os.close(work_fd)
+        finally:os.close(parent_fd)
 
     def rollback(self):
         s=self.s;installation,live,work=self.paths();situation=self.layout()
@@ -533,8 +536,8 @@ class QnapRestore:
         with s.mutex:
             if s.busy or s.auth_busy or self.job['state'] not in ('SUCCEEDED','FAILED') or not self.record.get('retained'):raise QnapRestoreError('No completed Restore is awaiting review')
             if s.api is None:raise QnapRestoreError('Sign in to QNAP before confirming Restore')
-            s.busy=True
             self.record['review_action']=data['action'];s._save()
+            s.busy=True
             try:threading.Thread(target=self._review,name='pcc-restore-review',daemon=False).start()
             except Exception:s.busy=False;raise
             return {'accepted':True}
