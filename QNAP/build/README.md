@@ -1,6 +1,6 @@
-# PlexConfigControl 1.6 for QNAP
+# PlexConfigControl 1.6.4 for QNAP
 
-This is the native `PlexConfigControl_QuTShero_x86-64v1.6.qpkg` installer for **QNAP QuTS hero with ZFS snapshot APIs on x86_64**. The TrueNAS SCALE desktop installer is a separate product artifact.
+This is the native `PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg` installer for **QNAP QuTS hero with ZFS snapshot APIs on x86_64**. The TrueNAS SCALE desktop installer is a separate product artifact.
 
 ## Build inputs preserved in Git
 
@@ -18,7 +18,7 @@ It excludes private application state, passwords, TLS keys, history, operation l
 
 ## Installation and update
 
-Download the QNAP QPKG from release 1.6 after its build completes and verify against `SHA256SUMS_QNAP`. Install manually through App Center. It is not digitally signed by QNAP.
+Download the QNAP QPKG from [release 1.6.4](https://github.com/ykrisw/PlexConfigControl/releases/tag/v1.6.4) and verify against `SHA256SUMS_QNAP`. Install manually through App Center. It is not digitally signed by QNAP.
 
 Finish active operations, recovery and retained-configuration review before updating or removing PCC. The package refuses routine maintenance while these are outstanding. Existing private settings remain in the package's private state directory during an update. A fresh installation opens first-run setup.
 
@@ -40,8 +40,8 @@ A successful package build and browser regression tests do not prove a full rest
 
 The package summary is included in QPKG metadata. App Center card descriptions are also published as a standard repository feed. The feed below is available, but adding it alone did not resolve the missing description on the tested NAS. This is not a verified fix:
 
-https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6/qnap-repository-pl.xml
+https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/qnap-repository-pl.xml
 
-English feed: https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6/qnap-repository.xml
+English feed: https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/qnap-repository.xml
 
 Adding this repository is a manual administrator action; the installer does not change trusted repositories or automatic update policy.
