@@ -110,8 +110,9 @@ def _repair_connection(api,client,verify_ca,supplied=None):
 
 def repair_connection(api,client,verify_ca,supplied=None):
     if os.geteuid()!=0:raise PermissionError('Administrator required')
-    fd=os.open('/run/plexconfigcontrol-update.lock',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600)
-    with os.fdopen(fd,'wb') as lock:
-        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:raise InstallError('Another application maintenance operation is active') from None
+    from .host_ownership import Ownership, maintenance_lock
+    with maintenance_lock():
+        journal = Ownership.open(api)
+        if journal.record is not None and journal.record['stage'] != 'installed':
+            raise InstallError('Finish the pending PCC maintenance before repairing the connection')
         return _repair_connection(api,client,verify_ca,supplied)

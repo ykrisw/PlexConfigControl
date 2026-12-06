@@ -62,3 +62,9 @@ Dla istniejącej aplikacji uruchom Setup i wybierz **Aktualizuj aplikację**, ab
 Odnowienie certyfikatu pod tą samą zapisaną CA działa automatycznie. Zmiana CA lub odnowienie certyfikatu przypiętego bez CA wymaga naprawy przez niezależnie uwierzytelnione SSH. Panel pozostaje dostępny i wyświetla konkretną przyczynę problemu. Certyfikat wygasły albo niepasujący do adresu NAS-a wymaga poprawienia konfiguracji HTTPS w TrueNAS — weryfikacja certyfikatów nie jest wyłączana.
 
 Jeżeli certyfikat HTTPS obejmuje nazwę DNS NAS-a zamiast jego numerycznego IP, wpisz tę nazwę DNS w Setup. Instalator zachowa ją do weryfikacji nazwy i sprawdzi, czy wskazuje instalowany NAS. Adresu nieobecnego w certyfikacie nie naprawia się przez wyłączenie weryfikacji.
+
+### Kompletna deinstalacja — 1.6.5 Preview 1
+
+Rozpakuj cały ZIP. Pozostaw `PlexConfigControl-images.tar.gz` w pierwotnej lokalizacji w rozpakowanym katalogu. Instalator przesyła zweryfikowane obrazy x86-64 tylko podczas instalacji lub aktualizacji. NAS nie wymaga konta w rejestrze. Zapewnij dodatkowe miejsce na przesłaną paczkę, jej zweryfikowaną kopię i zaimportowane warstwy Dockera.
+
+Połącz się tym samym kontem administratora TrueNAS, wybierz **Kompletna deinstalacja** i sprawdź plan operacji. PCC nie może wykonywać żadnej operacji ani mieć oczekującego Recovery. Usuwane są potwierdzone zasoby PCC. Plex pozostaje uruchomiony, a folder archiwów, logi i snapshoty użytkownika zostają zachowane. Aby wznowić, uruchom ponownie ten sam instalator. Zwykłe usuwanie z TrueNAS Apps pozostawia klucz i tożsamość. Instalacja bez dziennika własności wymaga weryfikacji administratora, a kreator wyświetla dla niej diagnostykę.

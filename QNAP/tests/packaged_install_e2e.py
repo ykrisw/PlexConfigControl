@@ -195,11 +195,33 @@ def audit(package,expected,upgrade_from=None):
             jobs=root/'var/owner/qnap-jobs';jobs.mkdir(exist_ok=True)
             identifier='a'*32;pointer=root/'var/owner/qnap-current.json';job=jobs/(identifier+'.json')
             pointer.write_text(json.dumps({'request_id':identifier}));pointer.chmod(0o600)
-            job.write_text(json.dumps({'state':'RUNNING'}));job.chmod(0o600)
-            result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True)
-            assert result.returncode!=0 and (root/'launcher.py').exists(),result.stderr
-            assert process.poll() is None and request('/')[0]==200
+            for state in ('RUNNING', 'VALIDATING', 'WAITING_FOR_PLEX_STOP', 'RECOVERY_REQUIRED', 'SUCCESS'):
+                entry = {'state': state}
+                if state == 'SUCCESS':
+                    entry['restore'] = {'workspace_identity': [1, 2]}
+                job.write_text(json.dumps(entry));job.chmod(0o600)
+                result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True)
+                assert result.returncode!=0 and (root/'launcher.py').exists(),result.stderr
+                assert process.poll() is None and request('/')[0]==200
             pointer.unlink();job.unlink()
+            supervisor = root/'var/owner/supervisor.json'
+            original = supervisor.read_bytes()
+            try:
+                # Missing marker while the authentic packaged process holds the lock.
+                supervisor.unlink()
+                result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True)
+                assert result.returncode!=0 and (root/'launcher.py').exists(),result.stderr
+                assert process.poll() is None and request('/')[0]==200
+                # A record bearing another process's PID must not trigger a signal.
+                supervisor.write_text(json.dumps({**json.loads(original), 'pid': os.getpid()}))
+                supervisor.chmod(0o600)
+                result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True)
+                assert result.returncode!=0 and (root/'launcher.py').exists(),result.stderr
+                assert process.poll() is None and request('/')[0]==200
+            finally:
+                supervisor.write_bytes(original)
+                supervisor.chmod(0o600)
+            print('QPKG uninstall refused active/recovery jobs, missing supervisor record and wrong PID: PASS',flush=True)
             untouched=[]
             for name in ('PlexData','Archives'):
                 directory=outer/name;directory.mkdir();keep=directory/'keep';keep.write_text(name);untouched.append(keep)

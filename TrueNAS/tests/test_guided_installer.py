@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
+from contextlib import nullcontext
 
 from deploy import build_self_extracting, install_pl
 
@@ -335,9 +336,18 @@ class GuidedInstallerTests(unittest.TestCase):
             'install_pl', *mode, '--ip', '192.168.1.120',
             '--archiwa', '/mnt/ArchivePool/Family', '--folder', 'Moje kopie', '--port', '8787',
         ]
+        journal = SimpleNamespace(record=None)
+        if '--wznow' in mode:
+            path = Path(mode[1])
+            journal = SimpleNamespace(instance='a' * 32,
+                                      record={'pending_create': None, 'stage': 'installing', 'private': {str(path): []}})
         with patch.object(sys, 'argv', arguments), \
              patch.dict(sys.modules, {'truenas_api_client': SimpleNamespace(Client=client)}), \
+             patch.dict(os.environ), \
              patch.object(install_pl.os, 'geteuid', return_value=0), \
+             patch('plexconfigcontrol.host_ownership.maintenance_lock', side_effect=nullcontext), \
+             patch('plexconfigcontrol.host_ownership.Ownership.open', return_value=journal), \
+             patch('plexconfigcontrol.host_uninstall.private_plan', return_value=[Path(mode[1])] if '--wznow' in mode else []), \
              patch.object(install_pl, 'check_host'):
             return install_pl.main()
 

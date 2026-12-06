@@ -27,8 +27,9 @@ else
             *) exit 2 ;;
         esac
     done
-    panel=plexconfigcontrol:0.1.0
-    worker=plexconfigcontrol-worker:0.1.0-base
+    : "${PCC_INSTANCE:?The installer has no PCC ownership identity}"
+    panel=plexconfigcontrol:pcc-$PCC_INSTANCE
+    worker=plexconfigcontrol-worker:pcc-$PCC_INSTANCE
 fi
 [ "$(id -u)" -eq 0 ] || { printf 'Uruchom instalator jako administrator TrueNAS.\n' >&2; exit 1; }
 cd "$(dirname "$0")/.."
@@ -45,14 +46,11 @@ $runtime
 EOF
 initializer=$PWD/design/truenas-installation/initialize-plex-sqlite.sh
 printf 'Wykryto Plex SQLite %s w obrazie %s\n' "$sqlite" "$plex"
-printf '%s\n' 'Budowanie obrazów aplikacji. Pierwsze uruchomienie może potrwać kilka minut.'
-stage BUILD_PANEL
-docker build --tag "$panel" .
-stage BUILD_WORKER
-docker build --file Dockerfile.worker --target worker-base --tag "$worker" \
-    --build-arg "PCC_PANEL_IMAGE=$panel" .
+printf '%s\n' 'Importowanie zweryfikowanych obrazów PlexConfigControl.'
+stage IMPORT_IMAGES
+python3 -m plexconfigcontrol.image_bundle load "$panel" "$worker"
 stage CHECK_RUNTIME
-cache=$(docker volume create)
+cache=$(docker volume create --label "org.plexconfigcontrol.probe=${PCC_INSTANCE:-update}")
 trap 'docker volume rm "$cache" >/dev/null 2>&1 || true' EXIT
 printf '%s\n' 'Sprawdzanie zgodności Plex SQLite i procesu wykonującego kopie.'
 docker run --rm --network none --read-only --user 0:0 --cap-drop ALL \

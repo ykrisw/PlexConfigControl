@@ -51,6 +51,9 @@ class HostUpdateTests(unittest.TestCase):
         self.images = ['sha256:' + digit * 64 for digit in ('1', '2')]
         self.running_images = self.stack.enter_context(patch.object(
             update, '_check_running_images', return_value=self.images))
+        self.stack.enter_context(patch('plexconfigcontrol.APP_VERSION', '1.6.4'))
+        self.stack.enter_context(patch.object(update, 'APP_VERSION', '1.6.4'))
+        self.stack.enter_context(patch('plexconfigcontrol.app_branding.VERSION', '1.6.4'))
         self.prune = self.stack.enter_context(patch.object(update, 'prune_unused'))
         self.build = self.stack.enter_context(patch.object(update.subprocess, 'run'))
         self.confirm = self.stack.enter_context(patch('builtins.input', return_value='tak'))
@@ -141,6 +144,19 @@ class HostUpdateTests(unittest.TestCase):
         metadata, versions = self.setup_metadata('1.6.3')
         update._update(self.api)
         self.assert_final_metadata(metadata, versions)
+
+    def test_164_to_current_preview_registers_matching_metadata(self):
+        target = '1.6.5-rc.1'
+        metadata, versions = self.setup_metadata('1.6.4')
+        with patch('plexconfigcontrol.APP_VERSION', target), patch.object(update, 'APP_VERSION', target), \
+                patch('plexconfigcontrol.app_branding.VERSION', target), \
+                patch('plexconfigcontrol.host_ownership.Ownership.open', return_value=Mock(record=None)):
+            update._update(self.api, managed=True)
+        current = yaml.safe_load(metadata.read_text())
+        self.assertEqual(current['version'], target)
+        self.assertEqual(current['metadata']['app_version'], target)
+        self.assertTrue((versions / target / 'user_config.yaml').is_file())
+        self.prune.assert_not_called()
 
     def test_preview_upgrade_registers_final_metadata(self):
         metadata, versions = self.setup_metadata('1.6.4-rc.1')

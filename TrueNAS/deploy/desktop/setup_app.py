@@ -26,6 +26,8 @@ STAGES = {
     'CHECK_REQUIREMENTS': ('Checking requirements', 'Sprawdzanie wymagań'),
     'BUILD_PANEL': ('Building the panel image', 'Budowanie obrazu panelu'),
     'BUILD_WORKER': ('Building the backup worker', 'Budowanie obrazu wykonującego kopie'),
+    'IMPORT_IMAGES': ('Importing verified application images', 'Importowanie zweryfikowanych obrazów aplikacji'),
+    'UPLOAD_IMAGES': ('Sending application images', 'Przesyłanie obrazów aplikacji'),
     'CHECK_RUNTIME': ('Checking Plex compatibility', 'Sprawdzanie zgodności z Plexem'),
     'REGISTER_APP': ('Installing in TrueNAS Apps', 'Instalowanie w TrueNAS Apps'),
     'VERIFY_APP': ('Waiting for the application to be ready', 'Sprawdzanie gotowości aplikacji'),
@@ -199,6 +201,7 @@ class Installer:
             last_output = time.monotonic()
             last_error = ''
             panel_url = None
+            uninstalled = False
             sudo_attempts = 0
             while True:
                 if self.cancelled.is_set():
@@ -235,6 +238,12 @@ class Installer:
                             channel.settimeout(15)
                             try:channel.sendall((json.dumps({'answer':base64.b64encode(from_sources.encode()).decode('ascii')})+'\n').encode())
                             finally:channel.settimeout(.2)
+                        elif event.get('type') == 'images':
+                            self.send_images(client, remote)
+                            channel.sendall(b'{"images":true}\n')
+                            last_output = time.monotonic()
+                        elif event.get('type') == 'uninstalled':
+                            uninstalled = True
                         elif event.get('type') == 'prompt':
                             answer = self.ask(event)
                             channel.sendall((json.dumps({'answer': answer}, ensure_ascii=False) + '\n').encode())
@@ -252,9 +261,12 @@ class Installer:
             status = channel.recv_exit_status()
             if status != 0:
                 raise SetupError(last_error or 'INSTALL_FAILED')
-            if not panel_url:
+            if uninstalled:
+                self.event('uninstalled')
+            elif panel_url:
+                self.event('complete', url=panel_url)
+            else:
                 raise SetupError('NO_PANEL_URL')
-            self.event('complete', url=panel_url)
         except Cancelled:
             self.event('cancelled')
         except paramiko.BadHostKeyException:
@@ -271,11 +283,30 @@ class Installer:
             if client is not None:
                 if remote and re.fullmatch(r'/var/tmp/pcc-gui\.[A-Za-z0-9]{8}', remote):
                     try:
-                        _, result, _ = client.exec_command('rm -f -- ' + remote + '/setup.py; rmdir -- ' + remote, timeout=10)
+                        _, result, _ = client.exec_command('rm -f -- ' + remote + '/setup.py ' + remote
+                                                           + '/PlexConfigControl-images.tar.gz; rmdir -- ' + remote, timeout=10)
                         result.channel.recv_exit_status()
                     except Exception:
                         pass
                 client.close()
+
+
+    def send_images(self, client, remote):
+        executable = Path(sys.executable).resolve()
+        # The macOS application is one directory deeper in the release layout.
+        directory = executable.parents[3] if sys.platform == 'darwin' else executable.parent.parent
+        image = directory / 'PlexConfigControl-images.tar.gz'
+        if not image.is_file():
+            raise SetupError('MISSING_PAYLOAD')
+        self.event('stage', code='UPLOAD_IMAGES')
+
+        def progress(sent, total):
+            if self.cancelled.is_set():
+                raise Cancelled()
+
+        with client.open_sftp() as sftp:
+            sftp.put(str(image), remote + '/' + image.name, callback=progress)
+            sftp.chmod(remote + '/' + image.name, 0o600)
 
 
 class SetupWindow:
@@ -294,7 +325,7 @@ class SetupWindow:
         self.host = tk.StringVar()
         self.user = tk.StringVar()
         self.prompt_value = tk.StringVar()
-        root.title('PlexConfigControl Setup 1.6.4')
+        root.title('PlexConfigControl Setup 1.6.5 PREVIEW 1')
         root.geometry('660x530')
         root.minsize(620, 500)
         style = ttk.Style(root)
@@ -394,6 +425,12 @@ class SetupWindow:
             self.note.config(text=self.tx('Please keep this window open. The first installation can take several minutes.', 'Pozostaw to okno otwarte. Pierwsza instalacja może potrwać kilka minut.'))
         elif kind in ('prompt', 'ssh-password', 'sudo-password', 'host-key'):
             self.show_prompt(event)
+        elif kind == 'uninstalled':
+            self.finish()
+            self.stage.config(text=self.tx('PlexConfigControl was removed.', 'PlexConfigControl został usunięty.'))
+            self.note.config(text=self.tx('Plex data, archives, logs and snapshots were preserved.',
+                                         'Dane Plex, archiwa, logi i snapshoty zostały zachowane.'))
+            self.primary.config(text=self.tx('Connect', 'Połącz'), state='normal', command=self.start)
         elif kind == 'complete':
             self.finish()
             self.panel_url = event['url']
@@ -449,7 +486,9 @@ class SetupWindow:
         else:
             key = classify_prompt(event)
             text = self.tx(event.get('message_en',event.get('message','')),event.get('message',''))
-            if key == 'confirmation':
+            if key == 'confirmation' and event.get('input_kind') == 'uninstall':
+                self.primary.config(text=self.tx('Complete Uninstall', 'Kompletna deinstalacja'))
+            elif key == 'confirmation':
                 text = self.tx('Continue with the reviewed settings?', 'Kontynuować z wybranymi ustawieniami?')
                 review = '\n'.join(line for line in event.get('context', '').splitlines()
                                    if line.startswith(('Folder kopii:', 'Backup folder:', 'Panel:')))

@@ -198,3 +198,6 @@ Publiczny certyfikat TrueNAS potwierdzony przez uwierzytelnione SSH.	TrueNAS pub
 Wpisz tak, aby naprawić połączenie i uruchomić ponownie tylko PlexConfigControl:	Type yes to repair the connection and restart only PlexConfigControl:
 Połączenie naprawione. Otwórz	Connection repaired. Open
 Poczekaj na zakończenie zatrzymywania PlexConfigControl.	Wait for PlexConfigControl to finish stopping.
+Importowanie zweryfikowanych obrazów PlexConfigControl.	Importing verified PlexConfigControl images.
+Wymagania aktualizacji spełnione. Obrazy zostaną zweryfikowane podczas importu.	Update requirements passed. The images will be verified during import.
+Obraz Plexa zmienił się podczas instalacji. Uruchom kreator ponownie.	The Plex image changed during setup. Run the installer again.

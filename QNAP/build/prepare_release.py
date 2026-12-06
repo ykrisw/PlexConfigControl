@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the verified QNAP source export with the shared 1.6.4 frontend."""
+"""Prepare the verified QNAP source export with the shared preview frontend."""
 from pathlib import Path, PurePosixPath
 import hashlib
 import json
@@ -103,8 +103,8 @@ def prepare(destination):
     for file in static.glob("*.mjs"):
         subprocess.run(["node", "--check", str(file)], check=True)
     versions = {
-        destination / "plexconfigcontrol/__init__.py": "1.6.4",
-        static / "settings-view.mjs": "1.6.4",
+        destination / "plexconfigcontrol/__init__.py": "1.6.5-rc.1",
+        static / "settings-view.mjs": "1.6.5 PREVIEW 1",
     }
     for file, version in versions.items():
         text = file.read_text()

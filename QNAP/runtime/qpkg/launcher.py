@@ -355,10 +355,32 @@ def can_maintain():
             raise RuntimeError('Finish the active backup or its recorded recovery before stopping, updating or removing PCC')
 
 
+def require_stopped():
+    """The supervisor holds this lock for its entire lifetime, even without a PID record."""
+    try:
+        fd = os.open(OWNER/'service.lock', os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        if os.path.lexists(SOCKET) or os.path.lexists(VAR/'service.pid'):
+            raise RuntimeError('PCC process state is incomplete; removal was refused')
+        return
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+            raise RuntimeError('PCC supervisor lock identity is invalid')
+        try:
+            os.lockf(fd, os.F_TLOCK, 0)
+        except BlockingIOError as error:
+            raise RuntimeError('PCC supervisor is still active; removal was refused') from error
+    finally:
+        os.close(fd)
+
+
 def stop():
     can_maintain()
-    if not PID.exists():return
-    record=json.loads(PID.read_text())
+    if not PID.exists():
+        require_stopped()
+        return
+    record=read_private_record(PID)
     try:
         if process_identity(record['pid'])!=record:raise ValueError('Supervisor process identity changed')
         executable=Path(os.readlink('/proc/'+str(record['pid'])+'/exe')).resolve()
@@ -367,10 +389,19 @@ def stop():
         if str(ROOT/'launcher.py').encode() not in arguments or b'--supervise' not in arguments:raise ValueError('Unexpected supervisor command')
         os.kill(record['pid'],signal.SIGTERM)
         for attempt in range(35):
-            if not Path('/proc/'+str(record['pid'])).exists() or not PID.exists():return
+            if not Path('/proc/'+str(record['pid'])).exists() or not PID.exists():
+                try:
+                    require_stopped()
+                except RuntimeError:
+                    pass
+                else:
+                    can_maintain()
+                    return
             time.sleep(1)
         raise RuntimeError('Supervisor did not stop; no unverified kill was sent')
-    except FileNotFoundError:PID.unlink(missing_ok=True)
+    except FileNotFoundError:
+        require_stopped()
+        PID.unlink(missing_ok=True)
 
 
 def main():

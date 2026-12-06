@@ -60,3 +60,9 @@ For an installed app, run Setup and choose **Update application** to install 1.6
 Renewal under the same stored CA is accepted automatically. Replacing the CA or renewing an exact-certificate pin requires repair through independently authenticated SSH. The panel remains available and shows a specific connection error instead of depending on remote API readiness. An expired certificate or a certificate for the wrong NAS address still requires correcting the NAS HTTPS configuration; certificate checking is never disabled.
 
 Enter the NAS DNS name in Setup when its HTTPS certificate covers that DNS name rather than its numeric IP. The installer keeps that name for hostname verification and checks that it resolves to the NAS being installed. Entering an address absent from the certificate is not fixed by turning off verification.
+
+### Complete Uninstall — 1.6.5 Preview 1
+
+Extract the entire desktop ZIP. Keep `PlexConfigControl-images.tar.gz` in its original location in the extracted folder. Setup transfers the verified x86-64 images only for installation or update. The NAS does not need an image registry account. Allow additional temporary space for the upload, its verified private copy and the imported Docker layers.
+
+Connect with the same TrueNAS administrator account used for Setup, choose **Complete Uninstall** and review the prompt. PCC must have no active or unresolved operation. The dedicated PCC app and confirmed resources can be removed while Plex keeps running and the archive folder, logs and user snapshots stay in place. Use the same installer to resume. Standard TrueNAS Delete does not revoke the PCC key or remove its dedicated identity. The installer can diagnose an older installation without an ownership record. Only the administrator can resolve ambiguous records through the TrueNAS administration interface.

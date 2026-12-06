@@ -6,8 +6,8 @@
   <key>CFBundleName</key><string>PlexConfigControl Setup</string>
   <key>CFBundleExecutable</key><string>setup</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleGetInfoString</key><string>PlexConfigControl 1.6.4</string>
-  <key>CFBundleVersion</key><string>1.6.4</string>
-  <key>CFBundleShortVersionString</key><string>1.6.4</string>
+  <key>CFBundleGetInfoString</key><string>PlexConfigControl 1.6.5 PREVIEW 1</string>
+  <key>CFBundleVersion</key><string>1.6.5</string>
+  <key>CFBundleShortVersionString</key><string>1.6.5</string>
 </dict>
 </plist>

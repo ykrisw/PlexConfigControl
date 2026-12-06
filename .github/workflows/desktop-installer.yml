@@ -1,7 +1,7 @@
-name: Native desktop installer
+name: TrueNAS 1.6.5 Preview 1 qualification
 on:
   push:
-    branches: [main]
+    branches: [develop/1.6.5]
   workflow_dispatch:
 defaults:
   run:
@@ -9,6 +9,26 @@ defaults:
 permissions:
   contents: read
 jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate privileged journal and deletion in the runner fixture
+        run: sudo env PYTHONPATH=. python3 -m unittest discover -s tests -p test_host_ownership.py -v
+      - name: Build a paired x86-64 payload from this commit
+        run: python -m plexconfigcontrol.image_bundle build images "$GITHUB_SHA"
+      - name: Verify offline import without affecting an unrelated Docker project
+        run: PYTHONPATH=. python tests/shared_docker_import.py images
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-image-input
+          path: TrueNAS/images/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
   backup-layout:
     if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'rename-only:') && !startsWith(github.event.head_commit.message, 'publish-only:') && !startsWith(github.event.head_commit.message, 'qnap-only:'))
     runs-on: ubuntu-22.04
@@ -44,6 +64,7 @@ jobs:
           path: TrueNAS/dist/browser-screenshots/
           retention-days: 7
   build:
+    needs: images
     if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'rename-only:') && !startsWith(github.event.head_commit.message, 'publish-only:') && !startsWith(github.event.head_commit.message, 'qnap-only:'))
     strategy:
       fail-fast: false
@@ -72,8 +93,12 @@ jobs:
           python -m unittest discover -s tests -p test_desktop_setup.py
           python -m unittest discover -s tests -p test_desktop_pty.py
           python -m unittest discover -s tests -p test_release_metadata.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-image-input
+          path: TrueNAS/images
       - name: Build native installer
-        run: python deploy/desktop/build.py dist
+        run: python deploy/desktop/build.py dist --images-manifest images/images.json
       - name: Check graphical wizard on Linux
         if: matrix.platform == 'linux'
         run: xvfb-run -a './dist/PlexConfigControl Setup' --self-test
@@ -97,7 +122,7 @@ jobs:
           compression-level: 0
           retention-days: 14
   package:
-    needs: [build, backup-layout]
+    needs: [build, backup-layout, images]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -111,18 +136,35 @@ jobs:
           pattern: desktop-*
           path: TrueNAS/artifacts
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-image-input
+          path: TrueNAS/artifacts
       - name: Package all platforms in one ZIP
         run: |
           python deploy/desktop/package.py artifacts release
           python - <<'PY'
           from zipfile import ZipFile
-          with ZipFile("release/PlexConfigControl_TrueNAS_x86-64v1.6.4.zip") as archive:
-              assert archive.read("BUILD-INFO.txt").decode().startswith("PlexConfigControl 1.6.4\n")
+          with ZipFile("release/PlexConfigControl_TrueNAS_x86-64v1.6.5_PREVIEW1.zip") as archive:
+              assert archive.read("BUILD-INFO.txt").decode().startswith("PlexConfigControl 1.6.5 PREVIEW 1\n")
           print("TrueNAS 1.6.4 installer metadata: OK")
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: PlexConfigControl-Desktop-PL-EN
+          name: PlexConfigControl-TrueNAS-1.6.5-PREVIEW1
           path: TrueNAS/release/*
           compression-level: 0
           retention-days: 30
+  verify:
+    needs: package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PlexConfigControl-TrueNAS-1.6.5-PREVIEW1
+          path: release
+      - name: Verify the downloaded TrueNAS installer
+        working-directory: release
+        run: |
+          sha256sum --strict -c SHA256SUMS
+          echo "::notice title=TrueNAS sha256::$(cat SHA256SUMS)"

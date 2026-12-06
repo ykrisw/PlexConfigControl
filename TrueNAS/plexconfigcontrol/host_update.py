@@ -1,6 +1,5 @@
 """Replace only the images of the full TrueNAS custom app."""
 import copy
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -207,7 +206,7 @@ def _check_running_images(compose):
     return images
 
 
-def _finish_metadata(api, record, candidate, metadata, endpoint):
+def _finish_metadata(api, record, candidate, metadata, endpoint, *, managed=False):
     if metadata['version'] != APP_VERSION:
         raise InstallError('Dokończ aktualizację instalatorem tej samej wersji PlexConfigControl.')
     with operation_lock(STATE):
@@ -221,8 +220,16 @@ def _finish_metadata(api, record, candidate, metadata, endpoint):
         if _check_running_images(candidate) != metadata['images']:
             raise InstallError('Uruchomione kontenery PlexConfigControl nie odpowiadają zapisanym obrazom.')
         api.brand_icon()
+        if managed:
+            from .host_ownership import Ownership
+            from .host_uninstall import compose_identity
+            ownership = Ownership.open(api)
+            if ownership.record is not None:
+                ownership.record['app'] = compose_identity(candidate, ownership.instance)
+                ownership.save()
         _clear_record(record)
-    prune_unused(compose_images(candidate))
+    if not managed:
+        prune_unused(compose_images(candidate))
     print(f'PlexConfigControl zaktualizowany. Otwórz https://{endpoint.host_ip}:{endpoint.host_port}')
 
 
@@ -231,7 +238,7 @@ def _approve(prompt):
         raise InstallError('Aktualizacja anulowana.')
 
 
-def _update(api, *, check_only=False):
+def _update(api, *, check_only=False, managed=False):
     require_truenas_version(api.call('system.version'))
     app_state = _installed(api)
     dataset = api.call('docker.config')['dataset']
@@ -256,12 +263,13 @@ def _update(api, *, check_only=False):
             raise InstallError('Plik poprzedniej aktualizacji nie pasuje do tej instalacji.')
         if 'metadata' in saved:
             _approve('Wykryto niedokończone zapisywanie metadanych. Wpisz tak, aby dokończyć aktualizację: ')
-            _finish_metadata(api, record, saved['candidate'], saved['metadata'], endpoint)
+            _finish_metadata(api, record, saved['candidate'], saved['metadata'], endpoint, managed=managed)
             return
         _approve('Wykryto przerwaną aktualizację. Wpisz tak, aby uruchomić poprzednią wersję: ')
         _inspect_images(saved['previous'])
         _recover(api, record, saved['previous'], saved['candidate'], endpoint)
-        prune_unused(compose_images(saved['previous']))
+        if not managed:
+            prune_unused(compose_images(saved['previous']))
         print('Poprzednia wersja PlexConfigControl działa. Uruchom kreator ponownie, aby ją zaktualizować.')
         return
     if app_state not in ('RUNNING','STOPPED','DEPLOYING','CRASHED'):
@@ -285,19 +293,21 @@ def _update(api, *, check_only=False):
     if old_ready:_check_running_images(previous)
     else:_inspect_images(previous)
     if check_only:
-        print('Wymagania aktualizacji spełnione. Budowa nowych obrazów zostanie sprawdzona podczas aktualizacji.')
+        print('Wymagania aktualizacji spełnione. Obrazy zostaną zweryfikowane podczas importu.')
         return
     _approve('Znaleziono pełny PlexConfigControl. Wpisz tak, aby go zaktualizować: ')
-    prune_unused(compose_images(previous))
+    if not managed:
+        prune_unused(compose_images(previous))
     tag = 'update-' + uuid4().hex
     panel, worker = (f'{repository}:{tag}' for repository in REPOSITORIES.values())
     try:
         subprocess.run(['sh', 'deploy/install.sh', '--build-update', panel, worker], check=True)
     except (Exception, KeyboardInterrupt):
-        prune_unused(compose_images(previous))
+        if not managed:
+            prune_unused(compose_images(previous))
         raise
     if detect_plex_runtime()[:2] != (reference, version):
-        raise InstallError('Obraz Plexa zmienił się podczas budowy. Uruchom kreator ponownie.')
+        raise InstallError('Obraz Plexa zmienił się podczas instalacji. Uruchom kreator ponownie.')
     candidate = copy.deepcopy(previous)
     candidate['services']['panel']['image'] = panel
     candidate['services']['worker']['image'] = worker
@@ -316,13 +326,14 @@ def _update(api, *, check_only=False):
             _recover(api, record, previous, candidate, endpoint)
         except (Exception, KeyboardInterrupt):
             raise InstallError('Nie potwierdzono powrotu do poprzedniej wersji. Uruchom ponownie ten sam kreator.') from None
-        prune_unused(compose_images(previous))
+        if not managed:
+            prune_unused(compose_images(previous))
         raise InstallError('Aktualizacja nie powiodła się. Poprzednia wersja działa.') from None
     # From this point the candidate stays installed. A failure must resume
     # metadata for these exact images instead of rolling back or rebuilding.
     metadata = {'version': APP_VERSION, 'images': images}
     _write_record(record, previous, candidate, metadata=metadata)
-    _finish_metadata(api, record, candidate, metadata, endpoint)
+    _finish_metadata(api, record, candidate, metadata, endpoint, managed=managed)
 
 
 def run_update(*, check_only=False):
@@ -331,10 +342,13 @@ def run_update(*, check_only=False):
     try:
         if check_only:
             return _update(LocalMiddleware(), check_only=True)
-        fd = os.open('/run/plexconfigcontrol-update.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, 'wb') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            _update(LocalMiddleware())
+        from .host_ownership import Ownership, maintenance_lock
+        with maintenance_lock():
+            api = LocalMiddleware()
+            journal = Ownership.open(api)
+            if journal.record is not None and journal.record['stage'] != 'installed':
+                raise InstallError('Finish the pending PCC maintenance before updating')
+            _update(api, managed=True)
     except (OperationBusy, BlockingIOError):
         raise InstallError('PlexConfigControl wykonuje inną operację. Spróbuj po jej zakończeniu.') from None
     except (OSError, subprocess.SubprocessError, sqlite3.Error, KeyError, TypeError, ValueError):

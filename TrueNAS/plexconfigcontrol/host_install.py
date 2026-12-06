@@ -335,7 +335,7 @@ def _store_managed_private(api, deployment, values):
         os.close(fd)
 
 
-def install_app(api, settings, expected, *, confirmed=False, plex_reference=None, managed_values=None):
+def install_app(api, settings, expected, *, confirmed=False, plex_reference=None, managed_values=None, ownership=None):
     """Install once under a fixed Apps name. Interrupted installs are never replayed."""
     if confirmed is not True or os.geteuid() != 0:
         raise InstallError('Explicit administrator confirmation is required')
@@ -344,6 +344,9 @@ def install_app(api, settings, expected, *, confirmed=False, plex_reference=None
     if current != expected:
         raise InstallError('Installation settings changed after review')
     deployment = expected[0]
+    if ownership:
+        ownership.record['pending_create'] = 'app'
+        ownership.save()
     bootstrap = api.allocate_state(deployment, managed_private=True) if managed else api.allocate_state(deployment)
     if not isinstance(bootstrap, dict) or bootstrap.get('name') != APP or bootstrap.get('custom_app') is not False:
         raise InstallError('TrueNAS did not confirm the state allocation app')
@@ -355,19 +358,39 @@ def install_app(api, settings, expected, *, confirmed=False, plex_reference=None
     if plex_reference is not None:
         compose = with_plex_sqlite(deployment.compose(), plex_reference,
             deployment.sqlite_version, SQLITE_INITIALIZER.read_text(encoding='utf-8'))
+    if ownership:
+        from .host_ownership import LABEL, app_datasets
+        ownership.record['datasets'] = app_datasets(api, ownership.dataset)
+        labels = {LABEL: ownership.instance}
+        for service in compose['services'].values():
+            service.setdefault('labels', {}).update(labels)
+        compose.setdefault('networks', {})['default'] = {'labels': labels}
+        for volume in compose.get('volumes', {}).values():
+            volume['labels'] = labels
+        ownership.record['volumes'] = sorted(compose.get('volumes', {}))
+        ownership.save()
     converted = api.convert()
     if not isinstance(converted, dict) or converted.get('name') != APP or converted.get('custom_app') is not True:
         raise InstallError('TrueNAS did not confirm conversion of PlexConfigControl')
     installed = api.configure(compose)
     if not isinstance(installed, dict) or installed.get('name') != APP or installed.get('custom_app') is not True:
         raise InstallError('TrueNAS did not confirm the final PlexConfigControl configuration')
+    if ownership:
+        from .host_uninstall import compose_identity
+        ownership.record['app'] = compose_identity(api.call('app.config', APP), ownership.instance)
+        ownership.record['pending_create'] = None
+        ownership.save()
     if installed.get('state') == 'STOPPED':
         api.start()
     _ready(deployment)
     from .image_cleanup import prune_unused, compose_images
-    prune_unused(compose_images(compose))
+    if not ownership:
+        prune_unused(compose_images(compose))
     if hasattr(api, 'brand_icon'):
         api.brand_icon()
+    if ownership:
+        ownership.record['stage'] = 'installed'
+        ownership.save()
     return {'app': APP, 'host_ip': deployment.host_ip, 'port': deployment.host_port}
 
 def main(argv=None):
@@ -411,6 +434,12 @@ def main(argv=None):
                 if input(f'Wpisz {APP}, aby zatwierdzić wskazane ścieżki: ') != APP:
                     return 1
             if args.install:
+                ownership = None
+                if os.environ.get('PCC_INSTANCE'):
+                    from .host_ownership import Ownership
+                    ownership = Ownership.open(api)
+                    if ownership.record is None or ownership.instance != os.environ['PCC_INSTANCE']:
+                        raise InstallError('Installation ownership changed')
                 reference = None
                 if args.plex_runtime is not None:
                     runtime = detect_plex_runtime()
@@ -418,7 +447,8 @@ def main(argv=None):
                         raise InstallError('Plex zmienił się od czasu budowy obrazu. Uruchom instalator ponownie.')
                     reference = runtime[0]
                 result = install_app(api, settings, prepared, confirmed=True, plex_reference=reference,
-                                     managed_values=values if args.managed_private else None)
+                                     managed_values=values if args.managed_private else None,
+                                     ownership=ownership)
                 if args.plex_runtime:
                     address = ipaddress.ip_address(result['host_ip'])
                     host = f'[{address}]' if address.version == 6 else str(address)

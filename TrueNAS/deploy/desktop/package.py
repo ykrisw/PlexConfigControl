@@ -8,7 +8,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
-NAME = 'PlexConfigControl_TrueNAS_x86-64v1.6.4.zip'
+NAME = 'PlexConfigControl_TrueNAS_x86-64v1.6.5_PREVIEW1.zip'
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -29,7 +29,10 @@ def package(artifacts, output):
                 archive.extractall(destination, filter='data')
         for name in ('INSTALL-EN.md', 'INSTRUKCJA-PL.md', 'LICENSE'):
             (bundle / name).write_bytes((ROOT / name).read_bytes())
-        (bundle / 'BUILD-INFO.txt').write_text('PlexConfigControl 1.6.4\nFor TrueNAS SCALE. Desktop launchers: Windows x64, Linux x64 and macOS Apple Silicon.\n')
+        (bundle / 'BUILD-INFO.txt').write_text('PlexConfigControl 1.6.5 PREVIEW 1\nFor TrueNAS SCALE. Desktop launchers: Windows x64, Linux x64 and macOS Apple Silicon.\n')
+        images = artifacts / 'PlexConfigControl-images.tar.gz'
+        if not images.is_file():
+            raise FileNotFoundError('Missing verified TrueNAS images')
         result = output / NAME
         with ZipFile(result, 'w', compression=ZIP_DEFLATED, compresslevel=6) as archive:
             for path in sorted(bundle.rglob('*')):
@@ -41,7 +44,9 @@ def package(artifacts, output):
                 entry.compress_type = ZIP_DEFLATED
                 content = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
                 archive.writestr(entry, content)
-        checksum = hashlib.sha256(result.read_bytes()).hexdigest()
+            archive.write(images, images.name, compress_type=0)
+        with result.open('rb') as stream:
+            checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
         (output / 'SHA256SUMS').write_text(f'{checksum}  {NAME}\n')
         print(result, checksum)
 
