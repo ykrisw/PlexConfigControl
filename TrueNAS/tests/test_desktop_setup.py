@@ -31,7 +31,7 @@ class DesktopSetupTests(unittest.TestCase):
         return image
 
     def test_relocated_macos_bundle_is_independent_of_outer_zip_directory(self):
-        bundle = Path('/private/AppTranslocation/identifier/d') / self.module.APP_BUNDLE
+        bundle = Path('/private/AppTranslocation/identifier/d') / 'PlexConfigControl Setup.app'
         executable = bundle / 'Contents/MacOS/PlexConfigControl Setup'
         expected = bundle / 'Contents/Resources' / self.module.IMAGE_ARCHIVE
         self.assertEqual(self.module.image_path(executable, 'darwin'), expected)

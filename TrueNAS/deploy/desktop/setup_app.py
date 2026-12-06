@@ -20,7 +20,6 @@ import webbrowser
 import paramiko
 
 PREFIX = 'PCC_SETUP_EVENT:'
-APP_BUNDLE = 'PlexConfigControl Setup.app'
 IMAGE_ARCHIVE = 'PlexConfigControl-images.tar.gz'
 PAYLOAD_FILES = {'en': 'PlexConfigControl_Installer.py', 'pl': 'PlexConfigControl_Instalator.py'}
 STAGES = {
@@ -48,10 +47,8 @@ class Cancelled(Exception):
 
 def image_path(executable, platform):
     if platform == 'darwin':
-        contents = executable.parent.parent
-    else:
-        contents = executable.parent / APP_BUNDLE / 'Contents'
-    return contents / 'Resources' / IMAGE_ARCHIVE
+        return executable.parent.parent / 'Resources' / IMAGE_ARCHIVE
+    return Path(__file__).resolve().parent / 'payload' / IMAGE_ARCHIVE
 
 
 def verify_resources(language, payload_dir, image, *, cancelled):
@@ -205,7 +202,7 @@ class Installer:
         remote = None
         try:
             self.event('stage', code='VERIFY_PACKAGE')
-            image = image_path(Path(sys.executable).absolute(), sys.platform)
+            image = getattr(self, 'test_image', None) or image_path(Path(sys.executable).absolute(), sys.platform)
             payload = verify_resources(
                 language, Path(__file__).resolve().parent / 'payload', image, cancelled=self.cancelled)
             self.event('stage', code='CONNECT')
@@ -215,9 +212,7 @@ class Installer:
             if stdout.channel.recv_exit_status() or not re.fullmatch(r'/var/tmp/pcc-gui\.[A-Za-z0-9]{8}', remote):
                 raise SetupError('TEMP_DIRECTORY')
             self.event('stage', code='UPLOAD')
-            with client.open_sftp() as sftp:
-                sftp.put(str(payload), remote + '/setup.py')
-                sftp.chmod(remote + '/setup.py', 0o600)
+            self.upload(client, payload, remote + '/setup.py')
             channel = client.get_transport().open_session(timeout=15)
             channel.get_pty(term='dumb', width=120, height=40)
             path = shlex.quote(remote + '/setup.py')
@@ -324,16 +319,21 @@ class Installer:
                 client.close()
 
 
-    def send_images(self, client, remote, image):
-        self.event('stage', code='UPLOAD_IMAGES')
-
+    def upload(self, client, local, destination):
         def progress(sent, total):
             if self.cancelled.is_set():
                 raise Cancelled()
 
+        progress(0, 0)
         with client.open_sftp() as sftp:
-            sftp.put(str(image), remote + '/' + image.name, callback=progress)
-            sftp.chmod(remote + '/' + image.name, 0o600)
+            sftp.get_channel().settimeout(30)
+            sftp.open(destination, 'wx').close()
+            sftp.chmod(destination, 0o600)
+            sftp.put(str(local), destination, callback=progress)
+
+    def send_images(self, client, remote, image):
+        self.event('stage', code='UPLOAD_IMAGES')
+        self.upload(client, image, remote + '/' + image.name)
 
 
 class SetupWindow:
@@ -346,13 +346,15 @@ class SetupWindow:
         self.identity = None
         self.values = {}
         self.pending = None
+        self.closing = False
+        self.worker_thread = None
         self.busy = False
         self.panel_url = None
         self.language = tk.StringVar(value='English')
         self.host = tk.StringVar()
         self.user = tk.StringVar()
         self.prompt_value = tk.StringVar()
-        root.title('PlexConfigControl Setup 1.6.5 PREVIEW 2')
+        root.title('PlexConfigControl Setup 1.6.5 PREVIEW 3')
         root.geometry('660x530')
         root.minsize(620, 500)
         style = ttk.Style(root)
@@ -434,9 +436,16 @@ class SetupWindow:
         self.progress.start(12)
         language = 'pl' if self.language.get() == 'Polski' else 'en'
         worker = Installer(self.events, self.cancelled, self.approved_hosts, self.credentials)
-        threading.Thread(target=worker.run, args=(host, user, language), daemon=True).start()
+        self.worker_thread = threading.Thread(target=worker.run, args=(host, user, language), daemon=True)
+        self.worker_thread.start()
 
     def poll(self):
+        if self.closing:
+            if self.worker_thread is None or not self.worker_thread.is_alive():
+                self.destroy()
+            else:
+                self.root.after(80, self.poll)
+            return
         try:
             while True:
                 self.handle(self.events.get_nowait())
@@ -587,17 +596,28 @@ class SetupWindow:
         event['response'].put(value)
 
     def close(self):
-        if self.busy and not messagebox.askyesno('PlexConfigControl', self.tx('Close setup? Check TrueNAS Apps before starting another installation.', 'Zamknąć instalator? Przed kolejną próbą sprawdź stan w TrueNAS Apps.')):
+        if self.closing:
+            return
+        if self.worker_thread is not None and self.worker_thread.is_alive() and not messagebox.askyesno('PlexConfigControl', self.tx('Close setup? Check TrueNAS Apps before starting another installation.', 'Zamknąć instalator? Przed kolejną próbą sprawdź stan w TrueNAS Apps.')):
             return
         self.cancelled.set()
         if self.pending:
             self.pending['response'].put(None)
+        if self.worker_thread is not None and self.worker_thread.is_alive():
+            self.closing = True
+            self.primary.config(state='disabled')
+            self.close_button.config(state='disabled')
+            self.stage.config(text=self.tx('Stopping installer and cleaning up…', 'Zatrzymywanie instalatora i sprzątanie…'))
+            return
+        self.destroy()
+
+    def destroy(self):
         self.values.clear()
         self.credentials.clear()
         self.root.destroy()
 
 
-def distribution_test(app, expected):
+def distribution_test(app, expected, image_override=None):
     for label, language in (('English', 'en'), ('Polski', 'pl')):
         app.language.set(label)
         app.translate()
@@ -610,6 +630,7 @@ def distribution_test(app, expected):
             raise SetupError('CONNECTION')
 
         installer.connect = stop_before_network
+        installer.test_image = image_override
         installer.run('192.0.2.10', 'admin', language)
         received = list(events.queue)
         assert received[0] == {'type': 'stage', 'code': 'VERIFY_PACKAGE'}
@@ -660,9 +681,9 @@ if __name__ == '__main__':
     app = SetupWindow(window)
     if '--distribution-test' in sys.argv:
         try:
-            _, _, result, expected = sys.argv
+            _, _, result, expected, *image_override = sys.argv
             window.update()
-            distribution_test(app, expected)
+            distribution_test(app, expected, Path(image_override[0]) if image_override else None)
             Path(result).write_text(expected + '\n', encoding='utf-8')
         finally:
             window.destroy()

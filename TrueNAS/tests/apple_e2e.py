@@ -33,6 +33,7 @@ def command(*args, timeout=120):
         partial = error.output or b''
         if isinstance(partial, bytes): partial = partial.decode('utf-8', errors='replace')
         print('Timed-out command output:', partial[-4000:], flush=True)
+        print(f'::error title=Apple CI command timeout::{args[0]} {args[1:3]} ({timeout}s)', flush=True)
         raise
 
 
@@ -224,6 +225,7 @@ def main():
         raise RuntimeError('Apple tests run only on disposable macOS CI runners')
     output=Path('dist/browser-screenshots')/mode;output.mkdir(parents=True,exist_ok=True)
     driver=None;simulator=None;trusted_hash=None;fixture_state=None
+    phase = "HTTPS fixture"
     print(command('sw_vers'),flush=True)
     try:
         with apple_fixture() as fixture:
@@ -233,6 +235,7 @@ def main():
                 command('sudo','security','add-trusted-cert','-d','-r','trustRoot','-k','/Library/Keychains/System.keychain',str(fixture['cert']))
                 options=webdriver.SafariOptions()
                 if mode in ('safari-ios','safari-ipados'):
+                    phase = 'Simulator boot'
                     simulator=create_simulator(mode=='safari-ipados')
                     command('xcrun','simctl','keychain',simulator,'add-root-cert',str(fixture['cert']))
                     # openurl accepts OS-registered URL schemes; about:blank
@@ -242,6 +245,7 @@ def main():
                     options.platform_name='iOS'
                     options.set_capability('safari:useSimulator',True)
                     options.set_capability('safari:deviceUDID',simulator)
+                phase = 'Safari WebDriver session'
                 driver=webdriver.Safari(options=options,service=SafariService(log_output=str(output/'safaridriver.log')))
             else:
                 options=webdriver.FirefoxOptions();options.binary_location='/Applications/Firefox.app/Contents/MacOS/firefox'
@@ -255,9 +259,13 @@ def main():
             driver.set_script_timeout(30);driver.set_page_load_timeout(60)
             mobile=mode in ('safari-ios','safari-ipados')
             if not mobile:driver.set_window_size(1440,1080)
+            phase = 'Panel browser exercise'
             exercise(driver,fixture,output,mobile=mobile)
             print('Apple interface checks passed:',mode,flush=True)
-    except BaseException:
+    except BaseException as error:
+        requests = fixture_state['requests'] if fixture_state is not None else []
+        login_completed = any(row['path'] == '/api/login' and row['status'].startswith('200 ') for row in requests)
+        print(f'::error title=Apple browser qualification::{mode}: {phase}: {type(error).__name__}; successful login observed: {login_completed}', flush=True)
         if fixture_state is not None:print('Apple fixture API status audit:',json.dumps(fixture_state['requests'][-40:]),flush=True)
         if simulator:
             subprocess.run(['xcrun','simctl','io',simulator,'screenshot',str(output/'simulator-failure.png')],check=False,timeout=30)

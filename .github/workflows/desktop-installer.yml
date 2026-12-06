@@ -1,4 +1,4 @@
-name: TrueNAS 1.6.5 Preview 2 qualification
+name: TrueNAS 1.6.5 Preview 3 qualification
 on:
   push:
     branches: [develop/1.6.5]
@@ -71,11 +71,11 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            platform: windows
+            platform: Windows
           - os: ubuntu-22.04
-            platform: linux
+            platform: Linux
           - os: macos-15
-            platform: macos-arm64
+            platform: macOS
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -100,16 +100,16 @@ jobs:
       - name: Build native installer
         run: python deploy/desktop/build.py dist --images-manifest images/images.json
       - name: Check graphical wizard on Linux
-        if: matrix.platform == 'linux'
+        if: matrix.platform == 'Linux'
         run: xvfb-run -a './dist/PlexConfigControl Setup' --self-test
       - name: Check graphical wizard on Windows
-        if: matrix.platform == 'windows'
+        if: matrix.platform == 'Windows'
         shell: pwsh
         run: |
           $process = Start-Process -FilePath './dist/PlexConfigControl Setup.exe' -ArgumentList '--self-test' -PassThru -Wait
           if ($process.ExitCode -ne 0) { throw "Desktop self-test failed with $($process.ExitCode)" }
       - name: Check graphical wizard on macOS
-        if: startsWith(matrix.platform, 'macos')
+        if: matrix.platform == 'macOS'
         run: |
           './dist/PlexConfigControl Setup.app/Contents/MacOS/PlexConfigControl Setup' --self-test
       - name: Archive executable permissions
@@ -121,34 +121,6 @@ jobs:
           path: TrueNAS/${{ matrix.platform }}.tar.gz
           compression-level: 0
           retention-days: 14
-  package:
-    needs: [build, backup-layout]
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: desktop-*
-          path: TrueNAS/artifacts
-          merge-multiple: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: preview-image-input
-          path: TrueNAS/artifacts
-      - name: Package all platforms in one ZIP
-        run: python deploy/desktop/package.py artifacts release
-      - uses: actions/upload-artifact@v4
-        with:
-          name: truenas-preview2-distribution-input
-          path: TrueNAS/release/*
-          compression-level: 0
-          retention-days: 7
-          if-no-files-found: error
   preview1-reproduction:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -167,14 +139,41 @@ jobs:
           path: TrueNAS/prior-distribution
       - name: Reproduce the failed resource lookup using the verified Preview 1 ZIP
         run: python tests/desktop_distribution_e2e.py prior-distribution/PlexConfigControl_TrueNAS_x86-64v1.6.5_PREVIEW1.zip --previous
-  native-distribution:
-    needs: package
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  package:
+    needs: [build, backup-layout]
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-15]
+        platform: [macOS, Windows, Linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: TrueNAS/artifacts
+      - name: Package the independent native installer
+        run: python deploy/desktop/package.py artifacts/${{ matrix.platform }}.tar.gz release ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truenas-preview3-input-${{ matrix.platform }}
+          path: TrueNAS/release/*
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+  native-distribution:
+    needs: [package, preview1-reproduction]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, platform: Linux}
+          - {os: windows-latest, platform: Windows}
+          - {os: macos-15, platform: macOS}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -184,28 +183,14 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: truenas-preview2-distribution-input
+          name: truenas-preview3-input-${{ matrix.platform }}
           path: TrueNAS/download
-      - name: Launch the actual extracted distribution and check the wizard and resource failures
-        run: python tests/desktop_distribution_e2e.py download/PlexConfigControl_TrueNAS_x86-64v1.6.5_PREVIEW2.zip
-  verify:
-    needs: [native-distribution, preview1-reproduction]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: truenas-preview2-distribution-input
-          path: release
-      - name: Verify the downloaded TrueNAS installer
-        working-directory: release
-        run: |
-          sha256sum --strict -c SHA256SUMS
-          echo "::notice title=Installer bytes::$(stat -c %s PlexConfigControl_TrueNAS_x86-64v1.6.5_PREVIEW2.zip)"
-          echo "::notice title=TrueNAS sha256::$(cat SHA256SUMS)"
+      - name: Launch the independent installer from its downloaded ZIP
+        run: python tests/desktop_distribution_e2e.py download/PlexConfigControl_TrueNAS_v1.6.5_${{ matrix.platform }}_PREVIEW3.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: PlexConfigControl-TrueNAS-1.6.5-PREVIEW2
-          path: release/*
+          name: PlexConfigControl-TrueNAS-1.6.5-${{ matrix.platform }}-PREVIEW3
+          path: TrueNAS/download/*
           compression-level: 0
           retention-days: 30
           if-no-files-found: error

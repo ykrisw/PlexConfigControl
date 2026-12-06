@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy/desktop'))
-from package import IMAGE_ARCHIVE, MACOS_BUNDLE, NAME, TOP_LEVEL
+from package import DOCS, IMAGE_ARCHIVE, MACOS_BUNDLE, PLATFORMS, filename
 
 RESOURCE = f'{MACOS_BUNDLE}/Contents/Resources/{IMAGE_ARCHIVE}'
 PREVIEW1_SHA256 = 'ab0db8500670fc6ad9ef2e6a2557282d9dab3b6652a6121ee1aef74302eb42ca'
@@ -59,8 +59,10 @@ def extract(distribution, destination):
         subprocess.run(['unzip', '-q', str(distribution), '-d', str(destination)], check=True)
 
 
-def run_setup(root, result, expected, *, app_launch=False):
+def run_setup(root, result, expected, *, app_launch=False, image_override=None):
     args = ['--distribution-test', str(result), expected]
+    if image_override is not None:
+        args.append(str(image_override))
     if sys.platform == 'darwin':
         app = root / MACOS_BUNDLE
         executable = app / 'Contents/MacOS/PlexConfigControl Setup'
@@ -76,29 +78,29 @@ def run_setup(root, result, expected, *, app_launch=False):
 
 
 def qualify(distribution):
+    platform = {'darwin': 'macOS', 'win32': 'Windows', 'linux': 'Linux'}[sys.platform]
+    top_level = {PLATFORMS[platform], *DOCS}
     record = distribution.with_name('SHA256SUMS').read_text().strip()
-    assert record == f'{digest(distribution)}  {NAME}'
+    assert record == f'{digest(distribution)}  {filename(platform)}'
+    print(f'::notice title=TrueNAS SHA-256::{record}')
+    print(f'::notice title=Installer bytes::{distribution.stat().st_size}')
     with ZipFile(distribution) as archive:
         names = archive.namelist()
-        assert {path.split('/')[0] for path in names} == TOP_LEVEL
-        assert [path for path in names if path.endswith('/' + IMAGE_ARCHIVE)] == [RESOURCE]
+        assert {path.split('/')[0] for path in names} == top_level
+        assert [path for path in names if path.endswith('/' + IMAGE_ARCHIVE)] == ([RESOURCE] if platform == 'macOS' else [])
     with TemporaryDirectory() as temporary:
         directory = Path(temporary).resolve()
         root = directory / 'Extracted Setup'
         extract(distribution, root)
-        assert {path.name for path in root.iterdir()} == TOP_LEVEL
-        image = root / RESOURCE
-        assert image.is_file() and not image.is_symlink()
+        assert {path.name for path in root.iterdir()} == top_level
         result = directory / 'result.txt'
         if sys.platform == 'darwin':
             subprocess.run(['codesign', '--verify', '--deep', '--strict', str(root / MACOS_BUNDLE)], check=True)
         run_setup(root, result, 'verified', app_launch=True)
-        saved = directory / IMAGE_ARCHIVE
-        image.rename(saved)
-        run_setup(root, result, 'MISSING_PAYLOAD')
-        image.write_bytes(b'Corrupt image archive fixture')
-        run_setup(root, result, 'DAMAGED_PAYLOAD')
-        saved.replace(image)
+        invalid = directory / 'invalid-image.tar.gz'
+        run_setup(root, result, 'MISSING_PAYLOAD', image_override=invalid)
+        invalid.write_bytes(b'Corrupt image archive fixture')
+        run_setup(root, result, 'DAMAGED_PAYLOAD', image_override=invalid)
         if sys.platform == 'darwin':
             relocated = directory / 'AppTranslocation' / 'fixture' / 'd'
             relocated.mkdir(parents=True)

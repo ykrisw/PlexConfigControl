@@ -126,7 +126,7 @@ class GuidedInstallerTests(unittest.TestCase):
             live=proc/'1234';live.mkdir()
             (live/'cmdline').write_bytes(str(active/'setup.py').encode())
             (live/'cwd').symlink_to(base,target_is_directory=True)
-            self.assertEqual(install_pl.cleanup_stale_gui_payloads(base,proc),1)
+            self.assertEqual(install_pl.cleanup_stale_gui_payloads(base,proc,minimum_age=0),1)
             self.assertFalse(stale.exists())
             self.assertTrue(active.exists())
             self.assertTrue(unknown.exists())

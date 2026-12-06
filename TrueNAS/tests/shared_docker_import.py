@@ -27,7 +27,10 @@ def main(images):
     docker('network', 'create', project)
     try:
         docker('create', '--name', project, '--network', project,
-               '--mount', f'source={project},target=/fixture', project, 'true')
+               '--mount', f'source={project},target=/fixture', project,
+               'sh', '-c', 'printf retained > /fixture/sentinel; exec sleep 300')
+        docker('start', project)
+        assert docker('exec', project, 'cat', '/fixture/sentinel') == 'retained'
         before = snapshot(project)
         # Build time and GC metadata can change independently, so compare the
         # identities rather than transient last-used/reclaimable values.
@@ -43,9 +46,10 @@ def main(images):
         for tag in tags:
             docker('image', 'rm', tag)
         assert snapshot(project) == before
+        assert docker('exec', project, 'cat', '/fixture/sentinel') == 'retained'
         assert buildkit() == first
     finally:
-        for args in (('rm', project), ('volume', 'rm', project), ('network', 'rm', project),
+        for args in (('rm', '-f', project), ('volume', 'rm', project), ('network', 'rm', project),
                      ('image', 'rm', project)):
             subprocess.run(['docker', *args], check=False)
 

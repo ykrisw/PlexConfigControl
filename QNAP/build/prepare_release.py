@@ -88,7 +88,10 @@ def prepare(destination):
     tools = static / "qnap-tools.mjs"
     text = tools.read_text()
     text = text.replace("info?.username||'ykrisw'", "info?.username||''")
-    tools.write_text(text)
+    totp = 'name="totp" type="password" inputmode="numeric"'
+    if text.count(totp) != 1:
+        raise ValueError("Unexpected QNAP TOTP input")
+    tools.write_text(text.replace(totp, 'name="totp" type="text" inputmode="numeric"'))
     fix_login_notice(destination)
     css = (static / "qnap-tools.css").read_text()
     assert "row-gap:34px" in css and "row-gap:12px" in css
@@ -103,8 +106,8 @@ def prepare(destination):
     for file in static.glob("*.mjs"):
         subprocess.run(["node", "--check", str(file)], check=True)
     versions = {
-        destination / "plexconfigcontrol/__init__.py": "1.6.5-rc.2",
-        static / "settings-view.mjs": "1.6.5 PREVIEW 2",
+        destination / "plexconfigcontrol/__init__.py": "1.6.5-rc.3",
+        static / "settings-view.mjs": "1.6.5 PREVIEW 3",
     }
     for file, version in versions.items():
         text = file.read_text()

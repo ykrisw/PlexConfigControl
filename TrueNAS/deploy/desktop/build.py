@@ -32,6 +32,12 @@ def build(output, images_manifest):
                 (payload / filename).write_bytes(content)
                 proof['installers'][filename] = hashlib.sha256(content).hexdigest()
         (payload / 'local-resources.json').write_text(json.dumps(proof) + '\n', encoding='utf-8')
+        image = images_manifest.with_name(IMAGE_ARCHIVE)
+        with image.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != proof['images']['sha256']:
+                raise ValueError('Wrong archive for the embedded image manifest')
+        if sys.platform != 'darwin':
+            shutil.copyfile(image, payload / IMAGE_ARCHIVE)
         command = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean',
                    '--windowed', '--name', 'PlexConfigControl Setup',
                    '--add-data', str(payload) + ':payload',
@@ -48,9 +54,8 @@ def build(output, images_manifest):
             info = bundle / 'Contents/Info.plist'
             data = plistlib.loads(info.read_bytes())
             data.update(CFBundleVersion='1.6.5', CFBundleShortVersionString='1.6.5',
-                        CFBundleGetInfoString='PlexConfigControl 1.6.5 PREVIEW 2')
+                        CFBundleGetInfoString='PlexConfigControl 1.6.5 PREVIEW 3')
             info.write_bytes(plistlib.dumps(data))
-            image = images_manifest.with_name(IMAGE_ARCHIVE)
             shutil.copyfile(image, bundle / 'Contents/Resources' / IMAGE_ARCHIVE)
             subprocess.run(['codesign', '--force', '--deep', '--sign', '-', str(bundle)], check=True)
             subprocess.run(['codesign', '--verify', '--deep', '--strict', str(bundle)], check=True)

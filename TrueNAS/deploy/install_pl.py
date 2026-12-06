@@ -14,6 +14,7 @@ import ssl
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -763,13 +764,14 @@ def review_resume(client, private):
 
 
 
-def cleanup_stale_gui_payloads(base=Path("/var/tmp"), proc=Path("/proc")):
+def cleanup_stale_gui_payloads(base=Path("/var/tmp"), proc=Path("/proc"), *, minimum_age=900):
     """Remove only abandoned PCC GUI uploads; never touch archives or state.
 
     The active process is identified through procfs. Ambiguous/inaccessible
     process information means skip deletion, not assume the payload is idle.
     """
     removed = 0
+    cutoff = time.time() - minimum_age
     for work in base.glob("pcc-gui.*"):
         if not re.fullmatch(r"pcc-gui\.[A-Za-z0-9]{8}", work.name):
             continue
@@ -798,6 +800,9 @@ def cleanup_stale_gui_payloads(base=Path("/var/tmp"), proc=Path("/proc")):
                 if (not stat.S_ISREG(image_info.st_mode) or image_info.st_uid != info.st_uid
                         or stat.S_IMODE(image_info.st_mode) != 0o600 or image_info.st_nlink != 1):
                     continue
+            # A different SSH session can be uploading before its wrapper starts.
+            if max(info.st_mtime, si.st_mtime, image_info.st_mtime if image.name in names else 0) > cutoff:
+                continue
             needle = str(work).encode()
             busy = False
             for process in proc.iterdir():

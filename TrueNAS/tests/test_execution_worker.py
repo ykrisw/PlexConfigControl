@@ -232,6 +232,61 @@ class WorkerTests(unittest.TestCase):
             bf.assert_not_called();rf.assert_not_called()
             with self.assertRaises(OperationBusy):worker.submit(BackupRequest('b'*32,'NEW'))
 
+    def test_startup_recovers_only_interrupted_backup_snapshot_and_private_staging(self):
+        for ambiguous in (None, 'foreign-workspace', 'symlink', 'api-unavailable', 'restore'):
+            with self.subTest(ambiguous=ambiguous), self.fixture() as (worker,api,store,history,progress,root,*_):
+                request = BackupRequest('a'*32, 'NEW')
+                worker.journal.reserve(request)
+                worker.journal.claim(request)
+                worker.verify_archive_storage = Mock()
+                name = 'pcc-backup-' + 'b'*32
+                identifier = 'test/config@' + name
+                other = 'test/config@pcc-backup-' + 'c'*32
+                api.present.update((identifier, other))
+                with store.transaction() as operation:
+                    operation.begin('BACKUP')
+                    operation.begin_backup()
+                    operation.execution_request_id = request.request_id
+                    operation.outcome = {'code':'BACKUP_IN_PROGRESS','archive':NAME}
+                    operation.record_snapshot_intent(worker.dataset, name)
+                    if ambiguous == 'restore':
+                        operation.kind = 'RESTORE'
+                        operation.outcome = {'code':'RESTORE_IN_PROGRESS','archive':NAME}
+                progress.start('BACKUP')
+                workspace = worker.state / ('backup-' + 'b'*32)
+                workspace.mkdir(mode=0o700)
+                target = root/'unrelated'
+                target.write_bytes(b'untouched')
+                staged = workspace/'archive.tar.gz'
+                if ambiguous == 'symlink':
+                    staged.symlink_to(target)
+                else:
+                    staged.write_bytes(b'partial')
+                if ambiguous == 'foreign-workspace':
+                    (worker.state/'backup-unidentified').mkdir()
+                if ambiguous == 'api-unavailable':
+                    worker.verify_archive_storage.side_effect = OSError('unavailable')
+                completed = worker.destination/'older.tar.gz'
+                completed.write_bytes(b'older archive')
+                worker.reconcile_startup()
+                if ambiguous is None:
+                    self.assertEqual(api.present, {other})
+                    self.assertFalse(workspace.exists())
+                    self.assertEqual(worker.journal.current()['state'], 'FAILED')
+                    self.assertEqual(progress.read()['stage'], 'FAILED')
+                    with store.transaction() as operation:
+                        self.assertIs(operation.phase, Phase.FAILED)
+                        self.assertIsNone(operation.snapshot_id)
+                    worker.reconcile_startup()
+                    self.assertEqual(api.present, {other})
+                else:
+                    self.assertEqual(api.present, {identifier, other})
+                    self.assertTrue(workspace.exists())
+                    self.assertEqual(worker.journal.current()['state'], 'RECOVERY_REQUIRED')
+                self.assertEqual(completed.read_bytes(), b'older archive')
+                self.assertEqual(target.read_bytes(), b'untouched')
+                self.assertFalse(any(method in ('app.stop', 'pool.snapshot.rollback') for method,args in api.calls))
+
     def test_live_job_cannot_be_reconciled_as_an_interruption(self):
         with self.fixture(blocked=True) as (worker,api,store,history,progress,root,entered,release,bf,rf,write):
             worker.submit(BackupRequest('a'*32,'NEW'));self.assertTrue(entered.wait(3))

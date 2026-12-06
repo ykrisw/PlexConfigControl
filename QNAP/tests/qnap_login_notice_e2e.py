@@ -63,7 +63,14 @@ def sign_in(page, language):
     page.locator('[data-qnap-control][data-auth]').click()
     dialog=page.locator('.pcc-qnap-dialog')
     dialog.locator('[name=username]').fill('fixture-user')
-    dialog.locator('[name=password]').fill('fixture-password-only')
+    password=dialog.locator('[name=password]')
+    expect(password).to_have_attribute('type','password')
+    password.fill('fixture-password-only')
+    totp=dialog.locator('[name=totp]')
+    expect(totp).to_have_attribute('type','text')
+    expect(totp).to_have_attribute('pattern','[0-9]{6}')
+    totp.fill('123456')
+    expect(totp).to_have_value('123456')
     dialog.locator('[type=submit]').click()
     return dialog
 

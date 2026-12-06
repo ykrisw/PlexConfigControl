@@ -1,3 +1,3 @@
 """PlexConfigControl."""
-__version__ = '1.6.5rc2'
-APP_VERSION = '1.6.5-rc.2'
+__version__ = '1.6.5rc3'
+APP_VERSION = '1.6.5-rc.3'
