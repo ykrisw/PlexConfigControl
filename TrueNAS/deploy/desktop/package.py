@@ -1,14 +1,18 @@
 """Combine tested native installers into one portable download."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
-import stat
 import tarfile
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED
 
-NAME = 'PlexConfigControl_TrueNAS_x86-64v1.6.5_PREVIEW1.zip'
+NAME = 'PlexConfigControl_TrueNAS_x86-64v1.6.5_PREVIEW2.zip'
+IMAGE_ARCHIVE = 'PlexConfigControl-images.tar.gz'
+MACOS_BUNDLE = 'PlexConfigControl Setup.app'
+DOCS = ('Install Manual.md', 'Instrukcja Instalacji.md', 'LICENSE')
+TOP_LEVEL = set(DOCS) | {MACOS_BUNDLE, 'PlexConfigControl Setup', 'PlexConfigControl Setup.exe'}
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -18,33 +22,29 @@ def package(artifacts, output):
         work = Path(temporary)
         bundle = work / 'bundle'
         bundle.mkdir()
-        targets = {
-            'windows': bundle / 'Windows',
-            'linux': bundle / 'Linux',
-            'macos-arm64': bundle,
-        }
-        for platform, destination in targets.items():
-            destination.mkdir(parents=True, exist_ok=True)
+        for platform in ('windows', 'linux', 'macos-arm64'):
             with tarfile.open(artifacts / f'{platform}.tar.gz') as archive:
-                archive.extractall(destination, filter='data')
-        for name in ('INSTALL-EN.md', 'INSTRUKCJA-PL.md', 'LICENSE'):
+                archive.extractall(bundle, filter='data')
+        for name in DOCS:
             (bundle / name).write_bytes((ROOT / name).read_bytes())
-        (bundle / 'BUILD-INFO.txt').write_text('PlexConfigControl 1.6.5 PREVIEW 1\nFor TrueNAS SCALE. Desktop launchers: Windows x64, Linux x64 and macOS Apple Silicon.\n')
-        images = artifacts / 'PlexConfigControl-images.tar.gz'
-        if not images.is_file():
-            raise FileNotFoundError('Missing verified TrueNAS images')
+        if {path.name for path in bundle.iterdir()} != TOP_LEVEL:
+            raise ValueError('Unexpected TrueNAS installer layout')
+        image = bundle / MACOS_BUNDLE / 'Contents/Resources' / IMAGE_ARCHIVE
+        proof = json.loads((artifacts / 'images.json').read_text(encoding='utf-8'))
+        with image.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != proof['sha256']:
+                raise ValueError('Wrong images archive inside the macOS bundle')
         result = output / NAME
         with ZipFile(result, 'w', compression=ZIP_DEFLATED, compresslevel=6) as archive:
             for path in sorted(bundle.rglob('*')):
-                if path.is_dir() and not path.is_symlink():
-                    continue
-                entry = ZipInfo(path.relative_to(bundle).as_posix())
-                entry.create_system = 3
-                entry.external_attr = path.lstat().st_mode << 16
-                entry.compress_type = ZIP_DEFLATED
-                content = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
-                archive.writestr(entry, content)
-            archive.write(images, images.name, compress_type=0)
+                member = path.relative_to(bundle).as_posix()
+                if path.is_symlink():
+                    entry = ZipInfo(member)
+                    entry.create_system = 3
+                    entry.external_attr = path.lstat().st_mode << 16
+                    archive.writestr(entry, os.readlink(path).encode())
+                elif path.is_file():
+                    archive.write(path, member, compress_type=ZIP_STORED if path == image else ZIP_DEFLATED)
         with result.open('rb') as stream:
             checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
         (output / 'SHA256SUMS').write_text(f'{checksum}  {NAME}\n')

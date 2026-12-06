@@ -593,10 +593,11 @@ def settings(client, args, private, *, staging=None):
     desktop_section(getattr(args, "desktop", False), "USTAW HASŁO DO PANELU", color=33)
     encoded = ask_password_verifier()
 
-    action = "utworzyć konto techniczne i zainstalować aplikację" if args.krok == "instaluj" else "utworzyć konto techniczne i pliki"
-    confirmation = "tak"
-    if input(f"Wpisz {confirmation}, aby {action}: ").strip().lower() != confirmation:
-        raise ValueError("Przygotowanie anulowane.")
+    if replacing or not getattr(args, 'gui', False):
+        action = "utworzyć konto techniczne i zainstalować aplikację" if args.krok == "instaluj" else "utworzyć konto techniczne i pliki"
+        confirmation = "tak"
+        if input(f"Wpisz {confirmation}, aby {action}: ").strip().lower() != confirmation:
+            raise ValueError("Przygotowanie anulowane.")
 
     if replacing:
         reset_previous_preparation(client, private, files, records)

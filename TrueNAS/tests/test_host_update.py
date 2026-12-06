@@ -146,8 +146,13 @@ class HostUpdateTests(unittest.TestCase):
         self.assert_final_metadata(metadata, versions)
 
     def test_164_to_current_preview_registers_matching_metadata(self):
-        target = '1.6.5-rc.1'
-        metadata, versions = self.setup_metadata('1.6.4')
+        self.assert_preview_upgrade('1.6.4', '1.6.5-rc.2')
+
+    def test_preview1_to_preview2_registers_matching_metadata(self):
+        self.assert_preview_upgrade('1.6.5-rc.1', '1.6.5-rc.2')
+
+    def assert_preview_upgrade(self, source, target):
+        metadata, versions = self.setup_metadata(source)
         with patch('plexconfigcontrol.APP_VERSION', target), patch.object(update, 'APP_VERSION', target), \
                 patch('plexconfigcontrol.app_branding.VERSION', target), \
                 patch('plexconfigcontrol.host_ownership.Ownership.open', return_value=Mock(record=None)):

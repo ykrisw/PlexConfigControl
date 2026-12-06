@@ -29,7 +29,7 @@ class BrandingTests(unittest.TestCase):
         self.addCleanup(self.patch.stop)
 
     def test_current_preview_from_stable(self):
-        target = '1.6.5-rc.1'
+        target = '1.6.5-rc.2'
         with patch.object(app_branding, 'VERSION', target):
             app_branding.install_icon(Mock())
         self.assertEqual(yaml.safe_load(self.path.read_text())['version'], target)

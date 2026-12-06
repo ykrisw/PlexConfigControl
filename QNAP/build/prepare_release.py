@@ -103,8 +103,8 @@ def prepare(destination):
     for file in static.glob("*.mjs"):
         subprocess.run(["node", "--check", str(file)], check=True)
     versions = {
-        destination / "plexconfigcontrol/__init__.py": "1.6.5-rc.1",
-        static / "settings-view.mjs": "1.6.5 PREVIEW 1",
+        destination / "plexconfigcontrol/__init__.py": "1.6.5-rc.2",
+        static / "settings-view.mjs": "1.6.5 PREVIEW 2",
     }
     for file, version in versions.items():
         text = file.read_text()

@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -16,6 +17,50 @@ class DesktopSetupTests(unittest.TestCase):
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
 
+    def make_resources(self, directory):
+        payload = directory / 'payload'
+        payload.mkdir()
+        image = directory / self.module.IMAGE_ARCHIVE
+        image.write_bytes(b'blobs')
+        proof = {'images': {'sha256': hashlib.sha256(image.read_bytes()).hexdigest()}, 'installers': {}}
+        for name in self.module.PAYLOAD_FILES.values():
+            content = name.encode()
+            (payload / name).write_bytes(content)
+            proof['installers'][name] = hashlib.sha256(content).hexdigest()
+        (payload / 'local-resources.json').write_text(json.dumps(proof))
+        return image
+
+    def test_relocated_macos_bundle_is_independent_of_outer_zip_directory(self):
+        bundle = Path('/private/AppTranslocation/identifier/d') / self.module.APP_BUNDLE
+        executable = bundle / 'Contents/MacOS/PlexConfigControl Setup'
+        expected = bundle / 'Contents/Resources' / self.module.IMAGE_ARCHIVE
+        self.assertEqual(self.module.image_path(executable, 'darwin'), expected)
+        self.assertNotEqual(executable.parents[3] / self.module.IMAGE_ARCHIVE, expected)
+
+    def test_preflight_rejects_missing_or_tampered_local_files_before_ssh(self):
+        for filename in ('image', 'en', 'pl', 'manifest'):
+            for missing in (True, False):
+                with self.subTest(filename=filename, missing=missing), tempfile.TemporaryDirectory() as folder:
+                    directory = Path(folder)
+                    image = self.make_resources(directory)
+                    target = {'image': image, 'manifest': directory / 'payload/local-resources.json'}
+                    target.update({lang: directory / 'payload' / name
+                                   for lang, name in self.module.PAYLOAD_FILES.items()})
+                    if missing:
+                        target[filename].unlink()
+                    else:
+                        target[filename].write_bytes(b'tampered')
+                    events = queue.Queue()
+                    installer = self.module.Installer(events, threading.Event(), set(), {})
+                    with patch.object(self.module, '__file__', str(directory / 'setup_app.py')), \
+                         patch.object(self.module, 'image_path', return_value=image), \
+                         patch.object(installer, 'connect') as connect:
+                        installer.run('192.0.2.10', 'admin', 'en')
+                    connect.assert_not_called()
+                    expected = 'MISSING_PAYLOAD' if missing else 'DAMAGED_PAYLOAD'
+                    self.assertEqual(list(events.queue), [{'type': 'stage', 'code': 'VERIFY_PACKAGE'},
+                                                          {'type': 'failure', 'error': expected}])
+
     def test_installation_exchange_handles_split_utf8_and_sudo_without_echoing_password(self):
         events = queue.Queue()
         credentials = {'password': 'account-secret'}
@@ -29,7 +74,9 @@ class DesktopSetupTests(unittest.TestCase):
                 + 'PlexConfigControl gotowy. Otwórz https://192.0.2.10:8787\n').encode()
         prompt_bytes = prompt.encode()
         split = prompt_bytes.index('ó'.encode()) + 1
-        channel.recv.side_effect = [b'PCC_SUDO_PASSWORD:', prompt_bytes[:split], prompt_bytes[split:], text, b'']
+        request_images = (self.module.PREFIX + '{"type":"images"}\n').encode()
+        channel.recv.side_effect = [b'PCC_SUDO_PASSWORD:', prompt_bytes[:split], prompt_bytes[split:],
+                                    request_images, text, b'']
         channel.recv_exit_status.return_value = 0
         client = Mock()
         stdout = Mock()
@@ -42,9 +89,9 @@ class DesktopSetupTests(unittest.TestCase):
         client.open_sftp.return_value.__exit__ = Mock(return_value=False)
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / 'setup_app.py'
-            (Path(folder) / 'payload').mkdir()
-            (Path(folder) / 'payload/PlexConfigControl_Instalator.py').touch()
+            image = self.make_resources(Path(folder))
             with patch.object(self.module, '__file__', str(source)), \
+                 patch.object(self.module, 'image_path', return_value=image), \
                  patch.object(installer, 'connect', return_value=client), \
                  patch.object(installer, 'ask', return_value='Moje kopie') as ask:
                 installer.run('192.0.2.10', 'admin', 'pl')
@@ -56,6 +103,8 @@ class DesktopSetupTests(unittest.TestCase):
             delivered.append(events.get_nowait())
         self.assertEqual(delivered[-1], {'type': 'complete', 'url': 'https://192.0.2.10:8787'})
         self.assertNotIn('account-secret', repr(delivered))
+        self.assertIn(b'{"images":true}\n', [call.args[0] for call in channel.sendall.call_args_list])
+        self.assertEqual(sftp.put.call_args.args[0], str(image))
 
     def test_renamed_folder_prompt_has_a_stable_retry_key(self):
         a = {'message': 'Nazwa nowego folderu kopii [Plex Config]: ', 'choices': [], 'secret': False}

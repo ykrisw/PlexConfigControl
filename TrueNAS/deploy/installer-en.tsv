@@ -14,7 +14,7 @@ Podaj port od 1024 do 65535.	Enter a port between 1024 and 65535.
 Port {port} jest zajęty. Wybierz inny.	Port {port} is in use. Choose another port.
 Plik CA nie może być dowiązaniem symbolicznym.	The CA file must not be a symbolic link.
 Certyfikat HTTPS TrueNAS nie pasuje do adresu lub brakuje zaufanej CA.	The TrueNAS HTTPS certificate does not match the address or a trusted CA is missing.
-Sprawdź sekcję HTTPS w INSTRUKCJA-PL.md.	See the HTTPS section in INSTALL-EN.md.
+Sprawdź sekcję HTTPS w Instrukcja Instalacji.md.	See the HTTPS section in Install Manual.md.
 Certyfikat lub plik CA już istnieje. Sprawdź stan przed ponowieniem.	The certificate or CA file already exists. Check the current configuration before retrying.
 Zaimportowano {CERT_NAME}. Wybierz go w ustawieniach HTTPS TrueNAS.	Imported {CERT_NAME}. Select it in the TrueNAS HTTPS settings.
 Podaj ścieżkę datasetu, np. /mnt/Pula/Dataset albo Pula/Dataset.	Enter a dataset path, such as /mnt/Pool/Dataset or Pool/Dataset.
