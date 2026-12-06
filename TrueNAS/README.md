@@ -4,7 +4,7 @@
 
 [**Pobierz instalator TrueNAS SCALE x86-64 (64-bit) — 1.6.4**](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/PlexConfigControl_TrueNAS_x86-64v1.6.4.zip) · [SHA-256](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/SHA256SUMS)
 
-Instrukcja opisuje [zaufanie do HTTPS i naprawę połączenia](INSTALL-EN.md#https-and-connection-repair-161).
+Instrukcja opisuje [zaufanie do HTTPS i naprawę połączenia](INSTALL-EN.md#https-and-connection-repair-163).
 
 Aplikacja działa na serwerze TrueNAS SCALE x86-64. ZIP zawiera narzędzia instalacyjne na komputer Windows x64, Linux x64 lub macOS Apple Silicon.
 
