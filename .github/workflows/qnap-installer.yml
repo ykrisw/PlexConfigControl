@@ -132,4 +132,5 @@ jobs:
         working-directory: release
         run: |
           sha256sum --strict -c SHA256SUMS_QNAP
+          echo "::notice title=Installer bytes::$(stat -c %s PlexConfigControl_QuTShero_x86-64v1.6.5_PREVIEW1.qpkg)"
           echo "::notice title=QNAP sha256::$(cat SHA256SUMS_QNAP)"

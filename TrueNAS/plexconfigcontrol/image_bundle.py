@@ -140,18 +140,34 @@ def create(output, commit):
     (output / 'images.json').write_text(json.dumps(record) + '\n')
 
 
-def load_on_host(targets):
-    from .host_install import LocalMiddleware
-    from .host_ownership import Ownership
+def delivery():
     from .setup_protocol import emit
     import sys
 
     record = manifest()
     source = Path(os.environ.get('PCC_INSTALLER_FILE', str(Path.cwd() / 'setup.py'))).parent / ARCHIVE
-    if os.environ.get('PCC_SETUP_PROTOCOL') == '1':
+    if os.environ.get('PCC_SETUP_PROTOCOL') == '1' and not source.is_file():
         emit('images')
         if json.loads(sys.stdin.readline()) != {'images': True}:
             raise ValueError('The desktop installer did not deliver the PCC images')
+    return source, record
+
+
+def verify_delivery():
+    source, record = delivery()
+    # Early read-only validation makes a missing or damaged delivery fail before
+    # credential creation. Import still validates a new root-owned copy.
+    info = source.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError('PCC image archive must be a regular file')
+    verify_payload(source, record)
+
+
+def load_on_host(targets):
+    from .host_install import LocalMiddleware
+    from .host_ownership import Ownership
+
+    source, record = delivery()
     journal = Ownership.open(LocalMiddleware())
     owner = journal.own_image if journal.record is not None else None
     imported_images(source, targets, record, own=owner,

@@ -13,6 +13,7 @@ from .host_ownership import (LABEL, ORDER, PRIVATE_FILES, STATE, Ownership, app_
 from .host_update import _details, _ensure_idle, _ensure_no_app_job
 from .image_bundle import REPOSITORIES, docker, inspect, remove_probe
 from .locking import OperationBusy, operation_lock
+from .plex_storage import _zfs
 from .setup_protocol import confirm_uninstall, emit
 
 PROJECT = 'ix-' + APP
@@ -172,8 +173,10 @@ def remove_owned_app(api, client, journal):
     if app and (not record['app'] or app['custom_app'] is not True
                 or compose_identity(compose, journal.instance) != record['app']):
         raise InstallError('Cannot confirm ownership of the installed custom app')
-    if compose and os.path.lexists(_details(compose)[0]):
-        raise InstallError('Finish or recover the interrupted PCC update before uninstalling')
+    if compose:
+        update, _ = _details(compose)
+        if os.path.lexists(update) or os.path.lexists(update.with_name('connection-repair.json')):
+            raise InstallError('Finish or recover the interrupted PCC maintenance before uninstalling')
     residual_project = {'services': {}, 'volumes': dict.fromkeys(record.get('volumes', []))}
     if not app:
         docker_project(residual_project, journal.instance)
@@ -194,8 +197,12 @@ def remove_owned_app(api, client, journal):
         raise InstallError('Complete Uninstall cancelled')
     # Keep the worker's own lock from the idle check through the confirmed
     # stop. An already deleted app cannot run workers through the PCC project.
-    has_state = (STATE / 'state').is_dir()
-    with operation_lock(STATE / 'state') if has_state else nullcontext():
+    state = STATE / 'state'
+    has_state = state.is_dir()
+    if has_state and (state.resolve(strict=True) != state or _zfs(api, str(state)) != (
+            f'{journal.dataset}/app_mounts/{APP}/state', str(state))):
+        raise InstallError('PCC operation state is not on its recorded dataset')
+    with operation_lock(state) if has_state else nullcontext():
         _ensure_no_app_job(api)
         if has_state:
             _ensure_idle()

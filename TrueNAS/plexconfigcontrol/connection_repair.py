@@ -59,7 +59,7 @@ def _verify_worker_api(compose):
         raise InstallError('TrueNAS API connection still requires attention'+(': '+code if code in CODES else ''))
 
 
-def _repair_connection(api,client,verify_ca,supplied=None):
+def _repair_connection(api,client,verify_ca,supplied=None,*,ownership=None):
     if os.geteuid()!=0:raise PermissionError('Administrator required')
     _installed(api);compose=api.call('app.config',APP)
     update_record,endpoint=_details(compose)
@@ -80,6 +80,10 @@ def _repair_connection(api,client,verify_ca,supplied=None):
     # A previous interrupted repair is resumed only for this exact compose/file pair.
     record=ca.with_name('connection-repair.json')
     identity=hashlib.sha256(json.dumps(compose,sort_keys=True).encode()).hexdigest()
+    if ownership and str(ca) in ownership.record['private'] and not record.exists():
+        from .host_uninstall import private_plan
+        if ca not in private_plan(ownership.record):
+            raise InstallError('Cannot confirm ownership of the current PCC certificate')
     if record.exists():
         info=record.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o077 or info.st_size>1048576:
@@ -104,6 +108,8 @@ def _repair_connection(api,client,verify_ca,supplied=None):
         api.start();_ready(endpoint);_verify_worker_api(compose)
     except Exception:
         raise InstallError('Connection trust was updated. The repair record is retained; rerun Repair connection to verify startup.') from None
+    if ownership and str(ca) in ownership.record['private']:
+        ownership.own_file(ca)
     record.unlink();_sync_parent(record)
     print(f'Połączenie naprawione. Otwórz https://{endpoint.host_ip}:{endpoint.host_port}',flush=True)
 
@@ -115,4 +121,5 @@ def repair_connection(api,client,verify_ca,supplied=None):
         journal = Ownership.open(api)
         if journal.record is not None and journal.record['stage'] != 'installed':
             raise InstallError('Finish the pending PCC maintenance before repairing the connection')
-        return _repair_connection(api,client,verify_ca,supplied)
+        return _repair_connection(api,client,verify_ca,supplied,
+                                  ownership=journal if journal.record is not None else None)

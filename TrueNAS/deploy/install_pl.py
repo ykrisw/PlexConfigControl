@@ -607,6 +607,9 @@ def settings(client, args, private, *, staging=None):
     check_previous_preparation(client, private)
     ownership = getattr(args, 'ownership', None)
     if ownership:
+        if args.krok == 'instaluj':
+            from plexconfigcontrol.image_bundle import verify_delivery
+            verify_delivery()
         ownership.begin()
         os.environ['PCC_INSTANCE'] = ownership.instance
     destination = staging or private

@@ -6,9 +6,9 @@ stage() {
         printf '\nPCC_SETUP_EVENT:{"type":"stage","code":"%s"}\n' "$1"
     fi
 }
-build_only=no
-if [ "${1-}" = '--build-update' ] && [ "$#" -eq 3 ]; then
-    build_only=yes
+update_only=no
+if [ "${1-}" = '--import-update' ] && [ "$#" -eq 3 ]; then
+    update_only=yes
     panel=$2
     worker=$3
 else
@@ -33,7 +33,7 @@ else
 fi
 [ "$(id -u)" -eq 0 ] || { printf 'Uruchom instalator jako administrator TrueNAS.\n' >&2; exit 1; }
 cd "$(dirname "$0")/.."
-if [ "$build_only" = no ]; then
+if [ "$update_only" = no ]; then
     [ -r "$config" ] || { printf 'Nie można odczytać pliku ustawień.\n' >&2; exit 1; }
     [ "$(midclt call app.query '[["name","=","plexconfigcontrol"]]' '{"select":["name"]}')" = '[]' ] || {
         printf '%s\n' 'Aplikacja plexconfigcontrol już istnieje lub nie udało się odczytać jej stanu.' >&2
@@ -69,7 +69,7 @@ docker run --rm --network none --read-only --tmpfs /tmp \
     --sqlite-version "$sqlite"
 python3 -m plexconfigcontrol.image_bundle probe-remove "$cache" >/dev/null
 trap - EXIT
-[ "$build_only" = no ] || exit 0
+[ "$update_only" = no ] || exit 0
 stage REGISTER_APP
 printf '%s\n' 'Rejestracja w TrueNAS Apps i sprawdzanie gotowości panelu.'
 exec python3 -m plexconfigcontrol.host_install "$config" \

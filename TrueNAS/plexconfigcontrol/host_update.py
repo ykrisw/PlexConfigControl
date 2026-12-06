@@ -301,7 +301,7 @@ def _update(api, *, check_only=False, managed=False):
     tag = 'update-' + uuid4().hex
     panel, worker = (f'{repository}:{tag}' for repository in REPOSITORIES.values())
     try:
-        subprocess.run(['sh', 'deploy/install.sh', '--build-update', panel, worker], check=True)
+        subprocess.run(['sh', 'deploy/install.sh', '--import-update', panel, worker], check=True)
     except (Exception, KeyboardInterrupt):
         if not managed:
             prune_unused(compose_images(previous))

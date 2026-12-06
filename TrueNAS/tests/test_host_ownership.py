@@ -111,6 +111,56 @@ class OwnershipTests(unittest.TestCase):
         self.assertFalse(self.journal.directory.exists())
         self.assertFalse(self.client.rows)
 
+    def test_stops_then_revokes_and_uses_nonrecursive_dataset_deletion(self):
+        module = 'plexconfigcontrol.host_uninstall.'
+        mount = self.parent / 'state'
+        mount.mkdir()
+        dataset = 'source/ix-apps/app_mounts/plexconfigcontrol/state'
+        app = {'name': 'plexconfigcontrol', 'custom_app': True, 'state': 'RUNNING'}
+        self.journal.record.update(app='compose-proof', datasets={dataset: '345'})
+        self.journal.save()
+        events = []
+        initial_call = self.client.call
+
+        def identity_call(method, *args):
+            if method == 'api_key.delete':
+                events.append(method)
+            return initial_call(method, *args)
+
+        api = Mock()
+        api.call.return_value = {'services': {}}
+        api.stop.side_effect = lambda: events.append('stop')
+        api._call.side_effect = lambda method, *args, **kwargs: events.append(method)
+        status = [app, app, dict(app, state='STOPPED'), None, None]
+        with patch(module + 'STATE', self.parent), \
+                patch(module + '_zfs', return_value=(dataset, str(mount))), \
+                patch(module + 'app_status', side_effect=status), \
+                patch(module + 'app_datasets', side_effect=[{dataset: '345'}] * 3 + [{}]), \
+                patch(module + '_ensure_no_app_job'), patch(module + '_ensure_idle'), \
+                patch(module + 'compose_identity', return_value='compose-proof'), \
+                patch(module + '_details', return_value=(self.parent / 'update.json', None)), \
+                patch(module + 'command', return_value=''), \
+                patch(module + 'docker_project', return_value=([], [], [])), \
+                patch(module + 'confirm_uninstall', return_value=True), \
+                patch.object(self.client, 'call', side_effect=identity_call):
+            remove_owned_app(api, self.client, self.journal)
+        self.assertEqual(events, ['stop', 'api_key.delete', 'app.delete', 'pool.dataset.delete'])
+        api._call.assert_any_call('pool.dataset.delete', (dataset, {'recursive': False, 'force': False}))
+        self.assertFalse(self.journal.directory.exists())
+
+    def test_dataset_snapshot_prevents_any_removal(self):
+        dataset = 'source/ix-apps/app_mounts/plexconfigcontrol/state'
+        self.journal.record['datasets'] = {dataset: '345'}
+        api = Mock()
+        api.call.return_value = []
+        with patch('plexconfigcontrol.host_uninstall.app_datasets', return_value={dataset: '345'}), \
+                patch('plexconfigcontrol.host_uninstall.docker_project', return_value=([], [], [])), \
+                patch('plexconfigcontrol.host_uninstall.command', return_value=dataset + '@user'):
+            with self.assertRaisesRegex(InstallError, 'contain snapshots'):
+                remove_owned_app(api, self.client, self.journal)
+        api._call.assert_not_called()
+        self.assertEqual(self.client.deleted, [])
+
 
 class ImageBundleTests(unittest.TestCase):
     def make_archive(self, path, *, architecture='amd64'):

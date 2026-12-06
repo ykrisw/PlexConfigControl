@@ -167,4 +167,5 @@ jobs:
         working-directory: release
         run: |
           sha256sum --strict -c SHA256SUMS
+          echo "::notice title=Installer bytes::$(stat -c %s PlexConfigControl_TrueNAS_x86-64v1.6.5_PREVIEW1.zip)"
           echo "::notice title=TrueNAS sha256::$(cat SHA256SUMS)"
