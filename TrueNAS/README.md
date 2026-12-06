@@ -1,10 +1,10 @@
-# PlexConfigControl 1.6.3 — TrueNAS SCALE x86-64 (64-bit)
+# PlexConfigControl 1.6.4 — TrueNAS SCALE x86-64 (64-bit)
 
-**Potwierdzona działająca wersja — 17.11.2026:** właściciel potwierdził wykonanie kopii i przywracanie oraz brak bieżących zastrzeżeń do wyglądu. [Zapis weryfikacji](VALIDATION-1.6.md) · [Plik i suma SHA-256](RELEASE-1.6.json).
+**FINAL STABLE.** Właściciel potwierdził działanie tej wersji na rzeczywistym NAS-ie.
 
-[**Pobierz instalator TrueNAS SCALE x86-64 (64-bit) — 1.6.3**](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.3/PlexConfigControl_TrueNAS_x86-64v1.6.3.zip)
+[**Pobierz instalator TrueNAS SCALE x86-64 (64-bit) — 1.6.4**](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/PlexConfigControl_TrueNAS_x86-64v1.6.4.zip) · [SHA-256](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/SHA256SUMS)
 
-Poprawka 1.6.3 obsługuje zaufanie do HTTPS przez uwierzytelnione SSH, odłączone API i naprawę połączenia bez reinstalacji. [Instrukcja HTTPS](INSTALL-EN.md#https-and-connection-repair-161). Poprzednie instalatory TrueNAS 1.6 i 1.6.1 zostały wycofane z pobierania.
+Instrukcja opisuje [zaufanie do HTTPS i naprawę połączenia](INSTALL-EN.md#https-and-connection-repair-161).
 
 Aplikacja działa na serwerze TrueNAS SCALE x86-64. ZIP zawiera narzędzia instalacyjne na komputer Windows x64, Linux x64 lub macOS Apple Silicon.
 

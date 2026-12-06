@@ -1,7 +1,7 @@
 name: Native desktop installer
 on:
   push:
-    branches: ['work/full-click', main]
+    branches: [main]
   workflow_dispatch:
 defaults:
   run:
@@ -116,9 +116,9 @@ jobs:
           python deploy/desktop/package.py artifacts release
           python - <<'PY'
           from zipfile import ZipFile
-          with ZipFile("release/PlexConfigControl_TrueNAS_x86-64v1.6.3.zip") as archive:
-              assert archive.read("BUILD-INFO.txt").decode().startswith("PlexConfigControl 1.6.3\n")
-          print("TrueNAS 1.6.3 installer metadata: OK")
+          with ZipFile("release/PlexConfigControl_TrueNAS_x86-64v1.6.4.zip") as archive:
+              assert archive.read("BUILD-INFO.txt").decode().startswith("PlexConfigControl 1.6.4\n")
+          print("TrueNAS 1.6.4 installer metadata: OK")
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -126,23 +126,3 @@ jobs:
           path: TrueNAS/release/*
           compression-level: 0
           retention-days: 30
-  publish:
-    # The owner-accepted 1.6.3 release is frozen; future versions require a deliberate workflow change.
-    if: ${{ false }}
-    needs: package
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: PlexConfigControl-Desktop-PL-EN
-          path: TrueNAS/release
-      - name: Publish verified TrueNAS 1.6.3 installer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: python3 deploy/publish_release.py release
