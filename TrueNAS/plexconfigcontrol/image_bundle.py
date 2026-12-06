@@ -74,15 +74,15 @@ def verify_payload(path, record):
             raise ValueError('Unexpected PCC image IDs or tags')
 
 
-def imported_images(source, targets, record, *, own=None):
+def imported_images(source, targets, record, *, own=None, known=None):
     """Validate a private copy before Docker sees it, and never overwrite a tag."""
     if tuple(name.split(':', 1)[0] for name in targets) != REPOSITORIES:
         raise ValueError('Unexpected PCC destination tags')
-    for reference in targets:
-        if inspect(reference) is not None:
-            raise ValueError('PCC destination image tag already exists')
-    if any(inspect(tag) is not None for tag in record['images']):
-        raise ValueError('PCC import tags already exist; inspect the previous image import')
+    known = known or {}
+    for reference in (*targets, *record['images']):
+        image = inspect(reference)
+        if image is not None and known.get(reference) != image['Id']:
+            raise ValueError('A PCC image tag has unconfirmed ownership; review the previous image import')
     descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         with os.fdopen(descriptor, 'rb') as stream, tempfile.TemporaryDirectory(prefix='pcc-images-', dir='/var/tmp') as directory:
@@ -93,14 +93,21 @@ def imported_images(source, targets, record, *, own=None):
                 shutil.copyfileobj(stream, output)
             verify_payload(private, record)
             try:
+                if own:
+                    for reference, expected in record['images'].items():
+                        own(reference, expected)
                 docker('load', '--input', str(private))
                 for (source_tag, expected), target in zip(record['images'].items(), targets):
                     image = inspect(source_tag)
-                    if image is None or image['Id'] != expected or inspect(target) is not None:
+                    if image is None or image['Id'] != expected:
                         raise ValueError('Docker did not import the verified PCC image')
-                    if own:
-                        own(target, expected)
-                    docker('tag', expected, target)
+                    current = inspect(target)
+                    if current is not None and (known.get(target) != expected or current['Id'] != expected):
+                        raise ValueError('A destination tag conflicts with the verified PCC image')
+                    if current is None:
+                        if own:
+                            own(target, expected)
+                        docker('tag', expected, target)
                     if inspect(target)['Id'] != expected:
                         raise ValueError('Docker did not assign the PCC image tag')
             finally:
@@ -147,16 +154,58 @@ def load_on_host(targets):
             raise ValueError('The desktop installer did not deliver the PCC images')
     journal = Ownership.open(LocalMiddleware())
     owner = journal.own_image if journal.record is not None else None
-    imported_images(source, targets, record, own=owner)
+    imported_images(source, targets, record, own=owner,
+                    known=journal.record['images'] if journal.record is not None else None)
+
+
+def probe_volume(mode, name):
+    from .host_install import LocalMiddleware
+    from .host_ownership import LABEL, Ownership
+
+    journal = Ownership.open(LocalMiddleware())
+    if journal.record is None:
+        if mode == 'probe-create':
+            print(docker('volume', 'create', name).strip())
+        else:
+            docker('volume', 'rm', name)
+        return
+    record = journal.record
+    resources = record.setdefault('probes', [])
+    if mode == 'probe-create':
+        if docker('volume', 'ls', '--format', '{{.Name}}', '--filter', 'name=' + name).split():
+            raise ValueError('The transient PCC volume name already exists')
+        resources.append(name)
+        journal.save()
+        print(docker('volume', 'create', '--label', f'{LABEL}={journal.instance}', name).strip())
+    else:
+        remove_probe(name, journal.instance)
+        resources.remove(name)
+        journal.save()
+
+
+def remove_probe(name, instance):
+    from .host_ownership import LABEL
+
+    if not re.fullmatch(r'pcc-probe-[a-f0-9]{32}', name):
+        raise ValueError('Invalid PCC probe volume name')
+    if name not in docker('volume', 'ls', '--format', '{{.Name}}', '--filter', 'name=' + name).split():
+        return
+    volume, = json.loads(docker('volume', 'inspect', name))
+    if (volume.get('Labels', {}).get(LABEL) != instance
+            or docker('ps', '-aq', '--filter', 'volume=' + name).strip()):
+        raise ValueError('The transient PCC volume cannot be removed safely')
+    docker('volume', 'rm', name)
 
 
 if __name__ == '__main__':
     import sys
 
-    mode, first, second = sys.argv[1:]
+    mode, *arguments = sys.argv[1:]
     if mode == 'build':
-        create(Path(first), second)
+        create(Path(arguments[0]), arguments[1])
     elif mode == 'load':
-        load_on_host((first, second))
+        load_on_host(tuple(arguments))
+    elif mode in ('probe-create', 'probe-remove'):
+        probe_volume(mode, *arguments)
     else:
-        raise SystemExit('Use build or load')
+        raise SystemExit('Use build, load, probe-create or probe-remove')

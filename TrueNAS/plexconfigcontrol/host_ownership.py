@@ -87,7 +87,12 @@ def pool_identity(api):
     machine = Path('/etc/machine-id').read_text().strip()
     if not guid.isdecimal() or not re.fullmatch(r'[a-f0-9]{32}', machine):
         raise InstallError('Cannot confirm the NAS and Apps pool identity')
-    return Path('/mnt') / pool, dataset, hashlib.sha256(f'{machine}:{guid}'.encode()).hexdigest()
+    directory = Path('/mnt') / pool
+    info = directory.lstat()
+    if (directory.resolve(strict=True) != directory or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != 0 or info.st_mode & 0o022):
+        raise InstallError('The Apps pool root is not safe for the PCC ownership record')
+    return directory, dataset, hashlib.sha256(f'{machine}:{guid}'.encode()).hexdigest()
 
 
 class Ownership:

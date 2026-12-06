@@ -174,12 +174,16 @@ def audit(package,expected,upgrade_from=None):
             qdk=(root/'build-sources/qinstall.sh').read_text()
             function=re.search(r'(?ms)^create_uninstall_script\(\)\{.*?^\}',qdk).group()
             for name in ('init','startup','shutdown','icons','bin'):(outer/name).mkdir()
-            service=outer/'init/PCC.sh';service.write_text('#!/bin/sh\nexit 0\n');service.chmod(0o755)
+            import shlex
+            service = outer/'init/PCC.sh'
+            runtime = shlex.quote(str(root/'python/bin/python3'))
+            launcher = shlex.quote(str(root/'launcher.py'))
+            service.write_text(f'#!/bin/sh\ncase "$1" in stop|remove) exec {runtime} -I -S {launcher} --stop;; *) exit 2;; esac\n')
+            service.chmod(0o755)
             (outer/'startup/QS100PCC').symlink_to(service)
             (outer/'shutdown/QK100PCC').symlink_to(service)
             for name in ('PCC.gif','PCC_80.gif','PCC_gray.gif'):(outer/'icons'/name).write_bytes(b'fixture')
             which=outer/'bin/which';which.write_text('#!/bin/sh\nexit 1\n');which.chmod(0o755)
-            import shlex
             values={'SYS_QPKG_DIR':str(root),'SYS_INIT_DIR':str(outer/'init'),
                     'SYS_STARTUP_DIR':str(outer/'startup'),'SYS_SHUTDOWN_DIR':str(outer/'shutdown'),
                     'SYS_RSS_IMG_DIR':str(outer/'icons'),'QPKG_SERVICE_PROGRAM':'PCC.sh','QPKG_NAME':'PCC',

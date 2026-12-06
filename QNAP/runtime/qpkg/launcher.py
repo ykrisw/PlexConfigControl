@@ -371,6 +371,8 @@ def require_stopped():
             os.lockf(fd, os.F_TLOCK, 0)
         except BlockingIOError as error:
             raise RuntimeError('PCC supervisor is still active; removal was refused') from error
+        if os.path.lexists(SOCKET) or os.path.lexists(VAR/'service.pid'):
+            raise RuntimeError('PCC process state is incomplete; removal was refused')
     finally:
         os.close(fd)
 
@@ -381,6 +383,8 @@ def stop():
         require_stopped()
         return
     record=read_private_record(PID)
+    if set(record) != {'pid', 'start', 'boot'} or type(record['pid']) is not int or record['pid'] < 2:
+        raise ValueError('Invalid supervisor record')
     try:
         if process_identity(record['pid'])!=record:raise ValueError('Supervisor process identity changed')
         executable=Path(os.readlink('/proc/'+str(record['pid'])+'/exe')).resolve()

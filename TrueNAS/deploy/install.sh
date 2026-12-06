@@ -50,8 +50,9 @@ printf '%s\n' 'Importowanie zweryfikowanych obrazów PlexConfigControl.'
 stage IMPORT_IMAGES
 python3 -m plexconfigcontrol.image_bundle load "$panel" "$worker"
 stage CHECK_RUNTIME
-cache=$(docker volume create --label "org.plexconfigcontrol.probe=${PCC_INSTANCE:-update}")
-trap 'docker volume rm "$cache" >/dev/null 2>&1 || true' EXIT
+cache=pcc-probe-$(python3 -c 'from uuid import uuid4; print(uuid4().hex)')
+[ "$(python3 -m plexconfigcontrol.image_bundle probe-create "$cache")" = "$cache" ]
+trap 'python3 -m plexconfigcontrol.image_bundle probe-remove "$cache" >/dev/null 2>&1 || true' EXIT
 printf '%s\n' 'Sprawdzanie zgodności Plex SQLite i procesu wykonującego kopie.'
 docker run --rm --network none --read-only --user 0:0 --cap-drop ALL \
     --security-opt no-new-privileges:true --env "PCC_SQLITE_VERSION=$sqlite" \
@@ -66,7 +67,7 @@ docker run --rm --network none --read-only --tmpfs /tmp \
     --env PCC_PLEX_RUNTIME=/opt/pcc-plex/files \
     "$worker" --check-runtime --panel-uid 568 --plex-sqlite /usr/local/bin/pcc-plex-sqlite \
     --sqlite-version "$sqlite"
-docker volume rm "$cache" >/dev/null
+python3 -m plexconfigcontrol.image_bundle probe-remove "$cache" >/dev/null
 trap - EXIT
 [ "$build_only" = no ] || exit 0
 stage REGISTER_APP

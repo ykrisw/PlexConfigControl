@@ -11,7 +11,7 @@ from .host_install import APP, InstallError
 from .host_ownership import (LABEL, ORDER, PRIVATE_FILES, STATE, Ownership, app_datasets,
                              command, fingerprint, maintenance_lock, query_one, sync)
 from .host_update import _details, _ensure_idle, _ensure_no_app_job
-from .image_bundle import REPOSITORIES, docker, inspect
+from .image_bundle import REPOSITORIES, docker, inspect, remove_probe
 from .locking import OperationBusy, operation_lock
 from .setup_protocol import confirm_uninstall, emit
 
@@ -112,7 +112,7 @@ def remove_images(record):
     from .image_bundle import ID
     for reference, identity in record['images'].items():
         repository, _, tag = reference.partition(':')
-        if repository not in REPOSITORIES or not re.fullmatch(r'pcc-[a-f0-9]{32}|update-[a-f0-9]{32}', tag) or not ID.fullmatch(identity):
+        if repository not in REPOSITORIES or not re.fullmatch(r'(pcc|update)-[a-f0-9]{32}|bundle-[a-f0-9]{40}', tag) or not ID.fullmatch(identity):
             raise InstallError('Unrecognized image in ownership record')
         image = inspect(reference)
         if image is None:
@@ -218,21 +218,20 @@ def remove_owned_app(api, client, journal):
             docker_project(compose, journal.instance)
             if app_datasets(api, journal.dataset) != datasets:
                 raise InstallError('PCC dataset inventory changed before removal')
-            api._call('app.delete', (APP, {'remove_ix_volumes': True, 'force_remove_ix_volumes': False,
+            api._call('app.delete', (APP, {'remove_ix_volumes': False, 'force_remove_ix_volumes': False,
                                           'remove_images': False}), job=True)
-        else:
-            if app_status(api):
-                raise InstallError('The TrueNAS app appeared during cleanup')
-            _, networks, volumes = docker_project(residual_project, journal.instance)
-            for name in volumes:
-                docker('volume', 'rm', name)
-            for name in networks:
-                docker('network', 'rm', name)
-            for name in sorted(datasets, key=lambda name: (-name.count('/'), name)):
-                if app_datasets(api, journal.dataset).get(name) != record['datasets'][name]:
-                    raise InstallError('Dataset changed during cleanup')
-                # Never request recursive/forced destruction of an orphan.
-                api._call('pool.dataset.delete', (name, {'recursive': False, 'force': False}))
+        if app_status(api):
+            raise InstallError('TrueNAS did not confirm the app removal')
+        _, networks, volumes = docker_project(residual_project, journal.instance)
+        for name in volumes:
+            docker('volume', 'rm', name)
+        for name in networks:
+            docker('network', 'rm', name)
+        for name in sorted(datasets, key=lambda name: (-name.count('/'), name)):
+            if app_datasets(api, journal.dataset).get(name) != record['datasets'][name]:
+                raise InstallError('Dataset changed during cleanup')
+            # Non-recursive destruction refuses snapshots created after the preflight.
+            api._call('pool.dataset.delete', (name, {'recursive': False, 'force': False}))
     if app_status(api) or app_datasets(api, journal.dataset):
         raise InstallError('TrueNAS did not confirm removal of the app and its datasets')
     if any(docker_project(residual_project, journal.instance)):
@@ -242,6 +241,8 @@ def remove_owned_app(api, client, journal):
     for kind in ORDER[1:]:
         remove_identity(client, journal, kind)
     remove_images(record)
+    for name in record.get('probes', []):
+        remove_probe(name, journal.instance)
     remove_private(record)
     journal.finish()
     emit('uninstalled')
@@ -260,6 +261,14 @@ def uninstall(api, client):
                     candidates.append(f'{kind} ID {row["id"]}')
             detail = ', '.join(candidates) or 'no matching identity records'
             raise InstallError(f'No ownership journal. Review legacy records with the administrator: {detail}. Nothing was removed.')
+        if journal.record['pending_create'] == 'app' and journal.record['datasets']:
+            # The labeled Compose and ZFS dataset IDs can reconcile a lost
+            # acknowledgement after configure, while an unlabeled bootstrap cannot.
+            app = app_status(api)
+            if (app and app['custom_app'] and app_datasets(api, journal.dataset) == journal.record['datasets']):
+                journal.record['app'] = compose_identity(api.call('app.config', APP), journal.instance)
+                journal.record['pending_create'] = None
+                journal.save()
         if journal.record['pending_create']:
             raise InstallError('A creation request was interrupted without confirmed identity. Administrator review is required.')
         try:
