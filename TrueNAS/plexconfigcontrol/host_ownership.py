@@ -194,6 +194,19 @@ class Ownership:
         self.save()
 
     def finish(self):
+        self.secure_directory()
+        temporaries = []
+        for entry in self.directory.iterdir():
+            if entry == self.path:
+                continue
+            info = entry.lstat()
+            if (not re.fullmatch(r'\.write-[a-z0-9_]{8}', entry.name)
+                    or not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                raise InstallError('An unverified file remains in the PCC ownership directory')
+            temporaries.append(entry)
+        for entry in temporaries:
+            entry.unlink()
         self.path.unlink()
         sync(self.directory)
         self.directory.rmdir()

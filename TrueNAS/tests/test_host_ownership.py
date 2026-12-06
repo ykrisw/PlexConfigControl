@@ -93,6 +93,19 @@ class OwnershipTests(unittest.TestCase):
         with self.assertRaisesRegex(InstallError, 'ownership file'):
             self.journal.read()
 
+    def test_final_cleanup_preserves_journal_when_unknown_file_remains(self):
+        unknown = self.journal.directory / 'not-a-PCC-file'
+        unknown.write_text('keep')
+        with self.assertRaisesRegex(InstallError, 'unverified file'):
+            self.journal.finish()
+        self.assertTrue(self.journal.path.exists())
+        self.assertEqual(unknown.read_text(), 'keep')
+        unknown.unlink()
+        temporary = self.journal.directory / '.write-abcd_123'
+        temporary.touch(mode=0o600)
+        self.journal.finish()
+        self.assertFalse(self.journal.directory.exists())
+
     def test_maintenance_lock_excludes_other_caller(self):
         with patch('plexconfigcontrol.host_ownership.LOCK', self.parent / 'lock'):
             with maintenance_lock():
