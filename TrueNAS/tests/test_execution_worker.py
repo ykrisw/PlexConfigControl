@@ -252,10 +252,13 @@ class WorkerTests(unittest.TestCase):
                     operation.execution_request_id = request.request_id
                     operation.outcome = {'code':'BACKUP_IN_PROGRESS','archive':NAME}
                     operation.record_snapshot_intent(worker.dataset, name)
-                    operation.snapshot_createtxg = '99' if ambiguous == 'recreated-snapshot' else '42'
                     if ambiguous == 'restore':
                         operation.kind = 'RESTORE'
                         operation.outcome = {'code':'RESTORE_IN_PROGRESS','archive':NAME}
+                store.record_snapshot_creation(identifier, '99' if ambiguous == 'recreated-snapshot' else '42')
+                with store._connect() as db:
+                    payload = json.loads(db.execute('SELECT payload FROM operation WHERE id=1').fetchone()[0])
+                self.assertNotIn('snapshot_createtxg', payload)
                 progress.start('BACKUP')
                 workspace = worker.state / ('backup-' + 'b'*32)
                 workspace.mkdir(mode=0o700)

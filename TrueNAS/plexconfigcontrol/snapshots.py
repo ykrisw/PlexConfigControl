@@ -40,10 +40,7 @@ class Snapshots:
         if (isinstance(created, dict) and created.get('id') == identifier
                 and isinstance(transaction, str) and created.get('createtxg') == transaction
                 and re.fullmatch(r'[1-9][0-9]{0,19}', transaction)):
-            with self.store.transaction() as operation:
-                if operation.snapshot_id != identifier:
-                    raise SnapshotError('Snapshot intent changed')
-                operation.snapshot_createtxg = transaction
+            self.store.record_snapshot_creation(identifier, transaction)
         return identifier
 
     def _query(self, identifier):
@@ -64,13 +61,15 @@ class Snapshots:
         # Caller must hold the operation-wide lock, and require web confirmation
         # for manual removal. No deletion during an active archive/rollback task.
         with self.store.transaction() as operation:
-            identifier, transaction = operation.snapshot_id, operation.snapshot_createtxg
+            identifier = operation.snapshot_id
         if not identifier:
             raise SnapshotError('No outstanding snapshot')
         snapshot = self._query(identifier)
         if snapshot is not None:
-            if verify_creation and (not transaction or snapshot.get('createtxg') != transaction):
-                raise SnapshotError('Snapshot creation identity could not be confirmed')
+            if verify_creation:
+                transaction = self.store.snapshot_creation(identifier)
+                if not transaction or snapshot.get('createtxg') != transaction:
+                    raise SnapshotError('Snapshot creation identity could not be confirmed')
             self.api.call('pool.snapshot.delete', identifier,
                           {'defer': False, 'recursive': False})
         if self.exists(identifier):

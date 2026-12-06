@@ -30,7 +30,6 @@ class Operation:
     kind: str | None = None
     archive_identity: str | None = None
     snapshot_id: str | None = None
-    snapshot_createtxg: str | None = None
     validation_details: dict | None = None
     outcome: dict | None = None
     execution_request_id: str | None = None
@@ -77,13 +76,11 @@ class Operation:
                 or any(c.isspace() for c in snapshot_name)):
             raise OperationDenied('Invalid snapshot intent')
         self.snapshot_id = f'{dataset}@{snapshot_name}'
-        self.snapshot_createtxg = None
 
     def confirm_snapshot_absent(self, snapshot_id: str) -> None:
         if not self.snapshot_id or snapshot_id != self.snapshot_id:
             raise OperationDenied('Snapshot identity mismatch')
         self.snapshot_id = None
-        self.snapshot_createtxg = None
 
     def finish(self, verified: bool) -> None:
         if self.phase != Phase.RUNNING:

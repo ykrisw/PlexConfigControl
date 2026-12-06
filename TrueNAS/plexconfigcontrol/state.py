@@ -16,6 +16,8 @@ class StateStore:
         with self._connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS operation '
                        '(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS snapshot_creation '
+                       '(id INTEGER PRIMARY KEY CHECK(id=1), snapshot TEXT NOT NULL, txg TEXT NOT NULL)')
             db.execute('INSERT OR IGNORE INTO operation VALUES (1, ?)',
                        (json.dumps(asdict(Operation())),))
         self.path.chmod(0o600)
@@ -24,6 +26,24 @@ class StateStore:
         db = sqlite3.connect(self.path, timeout=5)
         db.execute('PRAGMA synchronous=FULL')
         return db
+
+    def record_snapshot_creation(self, identifier, transaction):
+        # Separate from the operation JSON so older versions can still start
+        # after an interrupted update or a rollback.
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            operation = json.loads(db.execute(
+                'SELECT payload FROM operation WHERE id=1').fetchone()[0])
+            if operation.get('snapshot_id') != identifier:
+                raise ValueError('Snapshot intent changed')
+            db.execute('INSERT OR REPLACE INTO snapshot_creation VALUES (1, ?, ?)',
+                       (identifier, transaction))
+
+    def snapshot_creation(self, identifier):
+        with self._connect() as db:
+            row = db.execute('SELECT txg FROM snapshot_creation WHERE id=1 AND snapshot=?',
+                             (identifier,)).fetchone()
+        return row[0] if row else None
 
     @contextmanager
     def transaction(self):
