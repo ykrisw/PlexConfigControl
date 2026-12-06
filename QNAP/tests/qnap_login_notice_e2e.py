@@ -69,6 +69,8 @@ def sign_in(page, language):
     totp=dialog.locator('[name=totp]')
     expect(totp).to_have_attribute('type','text')
     expect(totp).to_have_attribute('pattern','[0-9]{6}')
+    totp.fill('12345')
+    assert totp.evaluate('(field)=>!field.checkValidity()')
     totp.fill('123456')
     expect(totp).to_have_value('123456')
     dialog.locator('[type=submit]').click()

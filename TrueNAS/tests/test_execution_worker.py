@@ -30,8 +30,11 @@ class API:
     def call(self, method, *args):
         self.calls.append((method,args))
         if method=='app.query': return [{'name':'plex','state':self.state}]
-        if method=='pool.snapshot.create': self.present.add(args[0]['dataset']+'@'+args[0]['name'])
-        elif method=='pool.snapshot.query': return [{'id':args[0][0][2]}] if args[0][0][2] in self.present else []
+        if method=='pool.snapshot.create':
+            identifier = args[0]['dataset']+'@'+args[0]['name']
+            self.present.add(identifier)
+            return {'id':identifier, 'createtxg':'42'}
+        elif method=='pool.snapshot.query': return [{'id':args[0][0][2], 'createtxg':'42'}] if args[0][0][2] in self.present else []
         elif method=='pool.snapshot.delete': self.present.remove(args[0])
         elif method=='pool.snapshot.rollback': return None
         elif method!='app.query': raise AssertionError('Unexpected API method')
@@ -233,7 +236,7 @@ class WorkerTests(unittest.TestCase):
             with self.assertRaises(OperationBusy):worker.submit(BackupRequest('b'*32,'NEW'))
 
     def test_startup_recovers_only_interrupted_backup_snapshot_and_private_staging(self):
-        for ambiguous in (None, 'foreign-workspace', 'symlink', 'api-unavailable', 'restore'):
+        for ambiguous in (None, 'foreign-workspace', 'symlink', 'api-unavailable', 'restore', 'recreated-snapshot'):
             with self.subTest(ambiguous=ambiguous), self.fixture() as (worker,api,store,history,progress,root,*_):
                 request = BackupRequest('a'*32, 'NEW')
                 worker.journal.reserve(request)
@@ -249,6 +252,7 @@ class WorkerTests(unittest.TestCase):
                     operation.execution_request_id = request.request_id
                     operation.outcome = {'code':'BACKUP_IN_PROGRESS','archive':NAME}
                     operation.record_snapshot_intent(worker.dataset, name)
+                    operation.snapshot_createtxg = '99' if ambiguous == 'recreated-snapshot' else '42'
                     if ambiguous == 'restore':
                         operation.kind = 'RESTORE'
                         operation.outcome = {'code':'RESTORE_IN_PROGRESS','archive':NAME}
@@ -281,7 +285,7 @@ class WorkerTests(unittest.TestCase):
                     self.assertEqual(api.present, {other})
                 else:
                     self.assertEqual(api.present, {identifier, other})
-                    self.assertTrue(workspace.exists())
+                    self.assertEqual(workspace.exists(), ambiguous != 'recreated-snapshot')
                     self.assertEqual(worker.journal.current()['state'], 'RECOVERY_REQUIRED')
                 self.assertEqual(completed.read_bytes(), b'older archive')
                 self.assertEqual(target.read_bytes(), b'untouched')

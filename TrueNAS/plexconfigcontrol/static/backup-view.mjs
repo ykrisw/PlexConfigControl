@@ -83,7 +83,7 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
         `Nazwa archiwum (Pozostaw puste dla nazwy ${defaultName})`);
     }
     const result=find('[data-operation-result]');result.textContent=value.submission.blocked?'':backupResult(value.operation,language);result.hidden=!result.textContent;
-    const unavailable=!value.operation&&!value.loading;
+    const unavailable=value.operationUnavailable;
     const status=find('[data-plex-state]');status.dataset.plexState=value.plex;
     status.textContent=unavailable?tx('UNAVAILABLE','NIEDOSTĘPNY'):pl?({RUNNING:'DZIAŁA',STOPPED:'ZATRZYMANY',UNKNOWN:'NIEZNANY'})[value.plex]:value.plex;
     find('[data-refresh]').disabled=value.loading||value.busy||dialog.open||backupDialog.open;
@@ -95,7 +95,9 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
     find('[data-backup-another]').disabled=!value.canCreate||!draftMatches;
     find('[data-backup-overwrite]').disabled=!value.canCreate||!draftMatches||!value.overwriteEnabled;
     find('[data-backup-cancel]').disabled=value.submission.busy;
-    find('[data-submission-text]').textContent=submissionText(backupSubmission(value),language,'BACKUP');
+    const submission=backupSubmission(value);
+    find('[data-submission-text]').textContent=unavailable&&['RUNNING','QUEUED'].includes(submission.phase)
+      ? '' : submissionText(submission,language,'BACKUP');
     find('[data-submission]').hidden=!find('[data-submission-text]').textContent||Boolean(result.textContent);
     const snapshot=value.operation;
     const active=value.submission.blocked||activeExecution(snapshot,'BACKUP')||
@@ -117,7 +119,7 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
           : find('[data-submission]').hidden?tx('Waiting for backup status…','Oczekiwanie na stan kopii…'):''
       : '';
     progress.hidden=!progress.textContent;
-    showProgress(locked&&!recoveryVisible&&Boolean(snapshot),stage);
+    showProgress(locked&&!recoveryVisible&&!unavailable,stage);
     prefix.disabled=locked||backupDialog.open;
     const checking=value.manualCheck==='CHECKING',checkButton=find('[data-submission-check]');
     checkButton.hidden=!value.submission.canCheck&&!checking;

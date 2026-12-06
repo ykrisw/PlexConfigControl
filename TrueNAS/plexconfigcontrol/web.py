@@ -272,6 +272,7 @@ class Web:
         if path=='/api/operation' and method=='GET':
             with self.operation_store.transaction() as operation:
                 state=operation_dict(operation)
+                state.pop('snapshot_createtxg')
                 state['outcome']=describe_outcome(operation.outcome,operation.kind) if operation.kind in ('BACKUP','RESTORE') else None
             result={'operation':state,'progress':self.progress.read(),
                     'publication':describe_publication(self.state_directory),

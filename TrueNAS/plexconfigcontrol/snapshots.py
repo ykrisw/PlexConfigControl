@@ -30,14 +30,23 @@ class Snapshots:
             name = 'pcc-' + operation.kind.lower() + '-' + uuid.uuid4().hex
             operation.record_snapshot_intent(self.dataset, name)
             identifier = operation.snapshot_id
-        self.api.call('pool.snapshot.create', {
+        created = self.api.call('pool.snapshot.create', {
             'dataset': self.dataset, 'name': name, 'recursive': False,
         })
-        if not self.exists(identifier):
+        snapshot = self._query(identifier)
+        if snapshot is None:
             raise SnapshotError('Snapshot creation was not confirmed')
+        transaction = snapshot.get('createtxg')
+        if (isinstance(created, dict) and created.get('id') == identifier
+                and isinstance(transaction, str) and created.get('createtxg') == transaction
+                and re.fullmatch(r'[1-9][0-9]{0,19}', transaction)):
+            with self.store.transaction() as operation:
+                if operation.snapshot_id != identifier:
+                    raise SnapshotError('Snapshot intent changed')
+                operation.snapshot_createtxg = transaction
         return identifier
 
-    def exists(self, identifier):
+    def _query(self, identifier):
         self._check(identifier)
         rows = self.api.call('pool.snapshot.query', [['id', '=', identifier]])
         # A malformed response is neither proof of existence nor of absence.
@@ -46,17 +55,22 @@ class Snapshots:
             raise SnapshotError('Snapshot query response could not be verified')
         if rows and (not isinstance(rows[0],dict) or rows[0].get('id')!=identifier):
             raise SnapshotError('Snapshot query identity could not be verified')
-        return len(rows)==1
+        return rows[0] if rows else None
 
-    def remove(self):
+    def exists(self, identifier):
+        return self._query(identifier) is not None
+
+    def remove(self, *, verify_creation=False):
         # Caller must hold the operation-wide lock, and require web confirmation
         # for manual removal. No deletion during an active archive/rollback task.
         with self.store.transaction() as operation:
-            identifier = operation.snapshot_id
+            identifier, transaction = operation.snapshot_id, operation.snapshot_createtxg
         if not identifier:
             raise SnapshotError('No outstanding snapshot')
-        self._check(identifier)
-        if self.exists(identifier):
+        snapshot = self._query(identifier)
+        if snapshot is not None:
+            if verify_creation and (not transaction or snapshot.get('createtxg') != transaction):
+                raise SnapshotError('Snapshot creation identity could not be confirmed')
             self.api.call('pool.snapshot.delete', identifier,
                           {'defer': False, 'recursive': False})
         if self.exists(identifier):

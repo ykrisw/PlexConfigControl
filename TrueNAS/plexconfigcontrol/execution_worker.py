@@ -257,7 +257,7 @@ class ExecutionWorker:
                     return
             if workspace is not None:
                 self._remove_interrupted_workspace(workspace)
-                snapshots.remove()
+                snapshots.remove(verify_creation=True)
             progress = Progress(self.state)
             if (progress.read() or {}).get('operation') == 'BACKUP':
                 progress.resolve_cleanup()
