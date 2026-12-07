@@ -1,8 +1,10 @@
-# PlexConfigControl 1.6.4 — QNAP QuTS hero x86-64 (64-bit)
+# PlexConfigControl_1.6.5QuTShero
 
 **FINAL STABLE.** Właściciel potwierdził działanie tej wersji na rzeczywistym NAS-ie.
 
-[**Pobierz instalator QNAP QuTS hero 1.6.4**](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg) · [SHA-256](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/SHA256SUMS_QNAP)
+Pakiet kwalifikacyjny i planowane wydanie GitHub noszą nazwę **PlexConfigControl_1.6.5QuTShero**. Plik instalatora to `PlexConfigControl_1.6.5QuTShero.qpkg`. Paczka jest dostępna w [GitHub Actions](https://github.com/ykrisw/PlexConfigControl/actions/workflows/qnap-installer.yml?query=branch%3Aqualification%2Fqnap-1.6.5-naming). Publikacja wymaga zakończenia testów sprzętowych i zgody właściciela.
+
+[**Pobierz dotychczasowy instalator QNAP 1.6.4**](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg) · [SHA-256](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/SHA256SUMS_QNAP)
 
 Pakiet dla QuTS hero z ZFS na x86-64, nie dla ARM ani zwykłego QTS. Wydawca: Krzysztof Wojciechowski. Pakiet pozostaje niepodpisany cyfrowo.
 
@@ -15,7 +17,7 @@ Pakiet dla QuTS hero z ZFS na x86-64, nie dla ARM ani zwykłego QTS. Wydawca: Kr
 | Instrukcje i ograniczenia | [build/README.md](build/README.md) |
 | Licencja aplikacji | [LICENSE](LICENSE) |
 
-ZIP źródeł jest historyczną bazą 1.0.5 o zachowanej sumie kontrolnej. Aplikacja ma wersję **1.6.4**. Skrypt `build/prepare_release.py` weryfikuje ZIP, rozpakowuje źródła i nakłada aktualny interfejs oraz poprawki QNAP. Przykład: `python build/prepare_release.py .qnap-build/source` (Node.js i CairoSVG 2.8.2 na komputerze budującym).
+ZIP źródeł jest historyczną bazą 1.0.5 o zachowanej sumie kontrolnej. Kwalifikowany pakiet ma numer wersji **1.6.5**. Skrypt `build/prepare_release.py` weryfikuje ZIP, rozpakowuje źródła i nakłada aktualny interfejs oraz poprawki QNAP. Przykład: `python build/prepare_release.py .qnap-build/source` (Node.js i CairoSVG 2.8.2 na komputerze budującym).
 
 Ten katalog zawiera własne dane wejściowe budowania i nie wymaga plików z TrueNAS. Zmiany wspólnego wyglądu należy stosować w obu zbiorach. Licencje i źródła GNU tar oraz jego zależności pozostają w eksporcie źródłowym.
 

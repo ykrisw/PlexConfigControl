@@ -97,7 +97,7 @@ with sync_playwright() as p:
     # The panel sets this synchronously on changing the application's language.
     # Reopen in the same task, without relying on a later status poll.
     trigger.evaluate("(el) => { document.documentElement.lang = 'pl'; el.click(); }")
-    expect(dialog.get_by_role('heading')).to_have_text('Potwierdź sprawdzenie Restore')
+    expect(dialog.get_by_role('heading')).to_have_text('Potwierdź sprawdzenie przywróconej konfiguracji')
     expect(dialog.locator('[type=submit]')).to_have_text('Potwierdź')
     expect(dialog.locator('[data-cancel]')).to_have_text('Anuluj')
     assert dialog.evaluate("(element) => ['borderTopLeftRadius','borderBottomRightRadius'].every(key => getComputedStyle(element)[key] === '0px')")

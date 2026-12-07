@@ -94,7 +94,16 @@ export function mountPanelApp(root) {
           await client.restoreSession();
         } catch (failure) {
           if (failure.status !== 401) throw failure;
-          throw Error('The browser did not establish the secure PCC session. Open the PCC HTTPS address in its own tab and sign in again.');
+          const code = failure.body?.session_check;
+          const reason = {
+            COOKIE_MISSING: 'Safari lub inna przeglądarka nie przesłała cookie sesji.',
+            COOKIE_REJECTED: 'Panel odrzucił otrzymane cookie sesji.',
+          };
+          throw Error(root.ownerDocument.documentElement.lang === 'pl'
+            ? (reason[code] || 'Nie udało się ustanowić bezpiecznej sesji PCC.')
+            : ({COOKIE_MISSING:'The browser did not send the session cookie.',
+                COOKIE_REJECTED:'The panel rejected the received session cookie.'}[code] ||
+               'The secure PCC session could not be established.'));
         }
         if (epoch === generation && !stopped) await showPanels();
       } catch (error) {

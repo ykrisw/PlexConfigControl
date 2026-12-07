@@ -9,19 +9,21 @@ DESCRIPTION = {
     'en': 'Back up and restore your Plex configuration with full data verification. For QNAP QuTS hero x86_64.',
     'pl': 'Kopie zapasowe i przywracanie konfiguracji Plexa z weryfikacją danych. Dla QNAP QuTS hero x86_64.',
 }
-BASE = 'https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/'
+BASE = 'https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.5/'
 
 
 def make(package, output, language):
     package = Path(package)
+    if package.name != "PlexConfigControl_1.6.5QuTShero.qpkg":
+        raise ValueError("Unexpected QNAP installer name")
     root = ET.Element('plugins')
     ET.SubElement(root, 'cachechk').text = datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')
     item = ET.SubElement(root, 'item')
     fields = {
-        'name': 'PlexConfigControl', 'internalName': 'PCC', 'category': 'Backup/Sync',
+        'name': 'PlexConfigControl_1.6.5QuTShero', 'internalName': 'PCC', 'category': 'Backup/Sync',
         'description': DESCRIPTION[language], 'developer': 'Krzysztof Wojciechowski',
         'developerLink': 'https://github.com/ykrisw/PlexConfigControl',
-        'maintainer': 'Krzysztof Wojciechowski', 'version': '1.6.4',
+        'maintainer': 'Krzysztof Wojciechowski', 'version': '1.6.5',
         'icon80': BASE + 'PlexConfigControl_80.png', 'icon100': BASE + 'PlexConfigControl_80.png',
         'type': 'Backup/Sync', 'language': 'English, Polski',
         'publishedDate': datetime.now(timezone.utc).strftime('%Y/%m/%d'), 'volumeSelect': '1',

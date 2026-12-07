@@ -554,15 +554,18 @@ class QnapRestore:
 
     def _review(self):
         s=self.s;log=None
+        action=self.record['review_action'];previous_state=self.job['state']
         try:
             installation,live,work=self.paths()
-            if self.record['review_action']=='rollback':
+            if action=='rollback':
                 stopped(installation)
                 log=s._open_log();self.job['state']='RUNNING';s._save()
                 self.rollback();self.record['verified']=False
                 self.cleanup();log.write('Explicit rollback verified. Original configuration is live; start Plex manually.\n')
                 log.flush();os.fsync(log.fileno());log.close();log=None
-                self.finish(False,'Original configuration restored by explicit rollback')
+                s.history.add('ROLLBACK','SUCCESS',self.job['log'],self.job['archive'])
+                self.record.update(review_action=None,rollback_result='SUCCESS')
+                self.job.update(state=previous_state,stage='COMPLETED',error=None,finished=s.clock());s._save()
             else:
                 situation=self.layout()
                 if situation not in ('APPLIED','ROLLED_BACK'):raise QnapRestoreError('Restore layout does not permit acceptance')
@@ -576,7 +579,11 @@ class QnapRestore:
         except BaseException as error:
             self.job['error']=str(error) if isinstance(error,QnapRestoreError) else type(error).__name__
             if self.job['state']=='RUNNING':self.job.update(state='RECOVERY_REQUIRED',stage='CLEANUP_REQUIRED')
+            if action=='rollback':
+                self.record['rollback_result']='FAILED'
             s._save()
+            if action=='rollback':
+                s.history.add('ROLLBACK','FAILED',self.job.get('log','Rollback did not create a log') if log else 'Rollback could not be completed.',self.job['archive'])
         finally:
             if log:
                 try:log.close()

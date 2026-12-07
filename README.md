@@ -8,6 +8,8 @@ PlexConfigControl backs up and restores Plex Media Server configuration on TrueN
 
 ## QNAP QuTS hero — x86-64 (64-bit)
 
+The QNAP 1.6.5 qualification package is named [PlexConfigControl_1.6.5QuTShero](QNAP/README.md). The installer file is `PlexConfigControl_1.6.5QuTShero.qpkg`.
+
 [**Download PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg**](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg)
 
 **Purpose and operation:** Back up and restore your Plex Media Server configuration. Backups use a ZFS snapshot while Plex keeps running, then verify the archive data. Restore verifies the selected archive, waits for you to stop Plex manually, and retains the previous configuration for review or rollback.

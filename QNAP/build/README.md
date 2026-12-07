@@ -1,6 +1,6 @@
-# PlexConfigControl 1.6.4 for QNAP
+# PlexConfigControl_1.6.5QuTShero
 
-This is the native `PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg` installer for **QNAP QuTS hero with ZFS snapshot APIs on x86_64**. The TrueNAS SCALE desktop installer is a separate product artifact.
+The qualification workflow builds `PlexConfigControl_1.6.5QuTShero.qpkg` (version 1.6.5) for **QNAP QuTS hero with ZFS snapshot APIs on x86_64**. The TrueNAS SCALE desktop installer is a separate product artifact.
 
 ## Build inputs preserved in Git
 
@@ -18,7 +18,7 @@ It excludes private application state, passwords, TLS keys, history, operation l
 
 ## Installation and update
 
-Download the QNAP QPKG from [release 1.6.4](https://github.com/ykrisw/PlexConfigControl/releases/tag/v1.6.4) and verify against `SHA256SUMS_QNAP`. Install manually through App Center. It is not digitally signed by QNAP.
+The previously published installer remains available from [release 1.6.4](https://github.com/ykrisw/PlexConfigControl/releases/tag/v1.6.4) and verify against `SHA256SUMS_QNAP`. Install manually through App Center. It is not digitally signed by QNAP.
 
 Finish active operations, recovery and retained-configuration review before updating or removing PCC. The package refuses routine maintenance while these are outstanding. Existing private settings remain in the package's private state directory during an update. A fresh installation opens first-run setup.
 

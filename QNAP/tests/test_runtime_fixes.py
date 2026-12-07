@@ -190,11 +190,61 @@ class Restore(unittest.TestCase):
                 self.assertEqual(instance.retained_action(action), {'accepted': True})
                 thread.return_value.start.assert_called_once()
 
+    def test_explicit_rollback_is_a_separate_success_after_restart(self):
+        from plexconfigcontrol.history import History
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            service=Service(root)
+            live=root/'Plex';live.mkdir();(live/'data').write_text('restored')
+            work=root/'.pcc-restore-test';work.mkdir(mode=0o700)
+            previous=work/'previous';previous.mkdir();(previous/'data').write_text('previous')
+            log=root/'rollback.log';service._open_log=lambda:log.open('w')
+            service.clock=lambda:1
+            history_root=service.owner/'history'
+            service.history=History(history_root)
+            service.history.add('RESTORE','SUCCESS','restore.log','source.tar.gz')
+            service.current={'kind':'RESTORE','state':'SUCCEEDED','archive':'source.tar.gz','log':'rollback.log',
+                             'restore':{'review_action':'rollback','retained':True}}
+            journal=service.owner/'job.json'
+            service._save=lambda:journal.write_text(json.dumps(service.current))
+            instance=restore.QnapRestore(service)
+            installation=Mock()
+            instance.paths=lambda:(installation,live,work)
+            def rollback():
+                original=previous/'data'
+                (live/'data').write_text(original.read_text())
+                instance.record['phase']='ROLLED_BACK'
+            instance.rollback=rollback
+            instance.cleanup=lambda:instance.record.update(retained=False,workspace_identity=None)
+            with patch.object(restore,'stopped'):
+                instance._review()
+            self.assertEqual((live/'data').read_text(),'previous')
+            self.assertEqual(json.loads(journal.read_text())['restore']['rollback_result'],'SUCCESS')
+            self.assertEqual([(row['kind'],row['status']) for row in History(history_root).list()],
+                             [('ROLLBACK','SUCCESS'),('RESTORE','SUCCESS')])
+            self.assertIn('Explicit rollback verified',log.read_text())
+
     def test_native_directory_swap_and_verification(self):self.run_restore()
     def test_mount_failure_is_explicit_and_preserves_live(self):self.run_restore(True)
 
 
 class Session(unittest.TestCase):
+    def test_panel_session_diagnostics_distinguish_missing_rejected_and_accepted(self):
+        from plexconfigcontrol.qnap_web import QnapWeb
+        def web(environ,start):
+            accepted=environ.get('HTTP_COOKIE')=='pcc_session=accepted-fixture'
+            start('200 OK' if accepted else '401 Unauthorized',[('Cache-Control','no-store')])
+            return [b'{}']
+        web.history=Mock()
+        app=QnapWeb(web,Mock())
+        for cookie,expected in (('', 'COOKIE_MISSING'),('pcc_session=rejected-fixture','COOKIE_REJECTED'),
+                                ('pcc_session=accepted-fixture',None)):
+            start=Mock()
+            self.assertEqual(app({'PATH_INFO':'/api/session','HTTP_COOKIE':cookie},start),[b'{}'])
+            headers=dict(start.call_args.args[1])
+            self.assertEqual(headers.get('X-PCC-Session-Check'),expected)
+            self.assertNotIn('fixture',str(headers))
+
     def test_logout_targets_only_saved_sid_and_requires_native_expiry(self):
         from plexconfigcontrol.qnap_api import QnapApiError, QnapLocalReadOnlyApi
         from plexconfigcontrol import qnap_session
@@ -278,6 +328,45 @@ class Session(unittest.TestCase):
             self.assertIsNone(service.api);self.assertIsNone(service.user)
             self.assertFalse((service.owner/'qnap-session.json').exists())
 
+class AuditScript(unittest.TestCase):
+    def test_absent_registered_removed_and_unreadable_registry(self):
+        script=Path(__file__).with_name('audit_qnap_state.sh').read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for name in ('share/Install/.qpkg/PlexMediaServer/Library','share/Archives','bin','etc/config','proc'):
+                (root/name).mkdir(parents=True)
+            for name,body in {
+                'id':'echo 0',
+                'zfs':f'if [ "$1" = get ]; then echo "{root}/share/Install"; fi',
+                'netstat':'printf "test 0 0 0.0.0.0:8443\\n"',
+            }.items():
+                executable=root/'bin'/name
+                executable.write_text('#!/bin/sh\n'+body+'\n')
+                executable.chmod(0o755)
+            script=script.replace('/sbin/zfs','@fixture@/bin/zfs')
+            for path in ('/share/','/proc/','/etc/','/tmp','/var/run','/home/'):
+                # Replace absolute fixture paths without touching the root's own /tmp prefix.
+                script=script.replace(path,'@fixture@'+path)
+            script=script.replace('@fixture@',str(root))
+            audit=root/'audit.sh';audit.write_text(script)
+            registry=root/'etc/config/qpkg.conf'
+            (root/'share/Archives/.unfinished-without-extension').touch()
+            env={**os.environ,'PATH':str(root/'bin')+':'+os.environ['PATH']}
+            for installed in (False,True,False):
+                registry.write_text('[Other]\n' + ('[PCC]\nVersion = 1.6.5\nWebUI = secret-must-not-appear\n' if installed else ''))
+                result=subprocess.run(['sh',str(audit),'zpool1/zfs530',str(root/'share/Install/.qpkg/PlexMediaServer'),
+                                       str(root/'share/Archives')],cwd=root,env=env,capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,result.stderr+result.stdout)
+                self.assertIn('PCC section '+('present' if installed else 'absent'),result.stdout)
+                self.assertIn('.unfinished-without-extension',result.stdout)
+                self.assertNotIn('secret-must-not-appear',result.stdout)
+            registry.unlink()
+            result=subprocess.run(['sh',str(audit),'zpool1/zfs530',str(root/'share/Install/.qpkg/PlexMediaServer'),
+                                   str(root/'share/Archives')],cwd=root,env=env,capture_output=True,text=True)
+            self.assertEqual(result.returncode,1)
+            self.assertIn('INCOMPLETE QPKG registry read failed',result.stdout)
+            self.assertIn('ZFS snapshots',result.stdout)
+
 class Registration(unittest.TestCase):
     def test_restart_does_not_rewrite_identical_package_fields(self):
         import ast
@@ -344,7 +433,7 @@ class BackupRecovery(unittest.TestCase):
                                    snapshot_count=lambda volume:len(rows), _exchange_xml=exchange)
                 service._open_log = lambda: (root/'backup.log').open('w')
                 service.current = {'request_id':'a'*32,'archive':'new.tar.gz','state':'QUEUED','kind':'BACKUP',
-                                   'installation':module.asdict(installation)}
+                                   'installation':module.asdict(installation),'created_ns':'1','started':0}
                 service.busy = True
                 import plexconfigcontrol.qnap_snapshot_probe as probe
                 with patch.object(probe,'storage_snapshots',side_effect=lambda target: set(storage)), \
@@ -375,9 +464,17 @@ class BackupRecovery(unittest.TestCase):
                 self.assertIn('pool/data@manual',storage)
                 self.assertEqual(completed.read_bytes(),b'completed backup')
                 self.assertEqual(keep.read_text(),'existing Plex data')
-                self.assertEqual(service.current['state'],'RECOVERY_REQUIRED' if deletion_fails else 'FAILED')
+                self.assertEqual(service.current['state'],'RECOVERY_REQUIRED' if deletion_fails else 'CANCELLED')
                 self.assertEqual(service.current['snapshot']['cleanup_confirmed'],not deletion_fails)
                 self.assertEqual(service.current['snapshot']['storage'],'pool/data@owned')
+                self.assertEqual(service.history.list()[0]['status'],'WARNING' if deletion_fails else 'CANCELLED')
+                restarted=module.QnapBackupService(owner,root/'tar',discover=lambda:installation)
+                try:
+                    self.assertEqual(restarted.operation()['operation']['outcome']['code'],
+                                     'BACKUP_INTERRUPTED' if deletion_fails else 'BACKUP_CANCELLED')
+                finally:
+                    restarted.stopping.set()
+
 
     def test_missing_published_archive_does_not_keep_backup_blocked(self):
         from plexconfigcontrol.qnap_service import QnapBackupService

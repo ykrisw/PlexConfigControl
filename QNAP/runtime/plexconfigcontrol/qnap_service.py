@@ -242,11 +242,15 @@ class QnapBackupService:
             try:
                 record,path=self._binding();location={'path':str(path),'share_id':record['share_id'],'folder':path.name}
             except (OSError,ValueError,QnapServiceError):pass
+            job=self.current
+            outcome=(self.operation()['operation']['outcome']
+                     if job and (job['state']=='CANCELLED' or job.get('restore',{}).get('rollback_result')) else None)
             return {'authenticated':self.api is not None,'username':self.user.pw_name if self.user else None,
                     'location':location,'busy':self.busy or self.auth_busy,'recovery_required':bool(self.current and self.current['state']=='RECOVERY_REQUIRED'),
                     'restore_review':bool(self.current and self.current.get('restore',{}).get('retained')),
                     'restore_preparation':bool(self.current and self.current['kind']=='RESTORE' and self.current['state'] in ('VALIDATING','WAITING_FOR_PLEX_STOP')),
-                    'error':self.current.get('error') if self.current else None}
+                    'error':self.current.get('error') if self.current else None,
+                    'last_result':outcome['code'] if outcome else None}
 
     def authenticate(self,data):
         if not isinstance(data,dict) or set(data)!={'username','password','totp'}:raise QnapServiceError('Invalid QNAP sign-in fields')
@@ -329,7 +333,7 @@ class QnapBackupService:
             job=self.current
             snapshot=job.get('snapshot') if job else None
             pending=bool(snapshot and not snapshot.get('cleanup_confirmed'))
-            phase=(job['state'] if job['state'] in ('VALIDATING','WAITING_FOR_PLEX_STOP','RECOVERY_REQUIRED') else
+            phase=(job['state'] if job['state'] in ('VALIDATING','WAITING_FOR_PLEX_STOP','RECOVERY_REQUIRED','CANCELLED') else
                    'RUNNING' if job['state'] in ('QUEUED','RUNNING') else
                    'SUCCESS' if job['state']=='SUCCEEDED' else 'FAILED') if job else 'IDLE'
             operation={'phase':phase,'kind':job['kind'] if job else None,'archive_identity':job.get('sha256') if job and job['kind']=='RESTORE' else None,
@@ -337,9 +341,13 @@ class QnapBackupService:
                        'validation_details':self.restore.details() if job and job['kind']=='RESTORE' else None,
                        'execution_request_id':job['request_id'] if job and self.status() else None,'outcome':None}
             if job and job['kind']=='BACKUP':
-                operation['outcome']={'code':'BACKUP_COMPLETED' if phase=='SUCCESS' else 'BACKUP_IN_PROGRESS' if phase=='RUNNING' else 'BACKUP_INTERRUPTED' if phase=='RECOVERY_REQUIRED' else 'BACKUP_RECONCILED' if job.get('reconciled') else 'BACKUP_FAILED','archive':job['archive']}
+                operation['outcome']={'code':'BACKUP_COMPLETED' if phase=='SUCCESS' else 'BACKUP_CANCELLED' if phase=='CANCELLED' else 'BACKUP_IN_PROGRESS' if phase=='RUNNING' else 'BACKUP_INTERRUPTED' if phase=='RECOVERY_REQUIRED' else 'BACKUP_RECONCILED' if job.get('reconciled') else 'BACKUP_FAILED','archive':job['archive']}
             elif job and job.get('admitted'):
                 operation['outcome']={'code':'RESTORE_COMPLETED' if phase=='SUCCESS' else 'RESTORE_IN_PROGRESS' if phase=='RUNNING' else 'RESTORE_INTERRUPTED' if phase=='RECOVERY_REQUIRED' else 'RESTORE_ROLLBACK_VERIFIED' if job['restore']['phase']=='ROLLED_BACK' else 'RESTORE_FAILED_UNCHANGED','archive':job['archive']}
+            if job and job.get('restore',{}).get('rollback_result') and phase not in ('RECOVERY_REQUIRED','RUNNING'):
+                result=job['restore']['rollback_result']
+                operation.update(phase='SUCCESS' if result=='SUCCESS' else 'FAILED',
+                                 outcome={'code':'ROLLBACK_COMPLETED' if result=='SUCCESS' else 'ROLLBACK_FAILED','archive':job['archive']})
             progress=None
             if job:
                 progress={'operation':job['kind'],'archive':job['archive'],'stage':job['stage'],'started':job['started'],'updated':float(job['updated_ns'])/1e9,
@@ -476,7 +484,7 @@ class QnapBackupService:
         self.current['workspace']=None;self._save()
 
     def _backup(self):
-        log=None;success=False;error_message=None
+        log=None;success=False;cancelled=False;error_message=None
         try:
             self.current['state']='RUNNING';self._save()
             log=self._open_log()
@@ -528,6 +536,8 @@ class QnapBackupService:
                 probe.name='pcc-backup-'+uuid.uuid4().hex
                 probe.expire_minutes=1440
                 result=probe.run()
+                if result['error']==OperationCancelled.__name__ and not result['cleanup_error']:
+                    raise OperationCancelled('Backup cancelled by PCC shutdown')
                 if result['error'] or not result['readable'] or not result['cleanup_confirmed']:
                     raise QnapServiceError('Backup verification/cleanup failed: '+str(result['error'] or result['cleanup_error']))
                 self.check_cancelled()
@@ -536,36 +546,37 @@ class QnapBackupService:
             log.write('Backup completed. Owned snapshot removal confirmed by API and ZFS.\n')
             success=True
         except BaseException as error:
+            cancelled=isinstance(error,OperationCancelled)
             message=str(error) if isinstance(error,(QnapServiceError,QnapApiError,QnapRestoreError,OperationCancelled)) else type(error).__name__
             error_message=message
             if log:
-                try:log.write('Backup failed: '+message+'\n')
-                except OSError:pass
+                try:log.write(('Backup cancelled: ' if cancelled else 'Backup failed: ')+message+'\n')
+                except OSError:cancelled=False
             # Local backup errors must not sign the user out of QNAP.
             # The keeper discards credentials only after NAS-confirmed expiry.
         finally:
             if log:
                 try:log.flush();os.fsync(log.fileno());log.close()
                 except OSError:
-                    success=False;error_message='Operation log could not be finalized'
-            try:self._finish(success,error_message)
+                    success=False;cancelled=False;error_message='Operation log could not be finalized'
+            try:self._finish(success,error_message,cancelled=cancelled)
             finally:
                 with self.mutex:self.busy=False
 
-    def _finish(self,success,error,*,reconciled=False):
+    def _finish(self,success,error,*,reconciled=False,cancelled=False):
         with self.mutex:
             snapshot=self.current.get('snapshot')
             unresolved=bool(snapshot and snapshot.get('attempted') and not snapshot.get('cleanup_confirmed')) or self.current.get('publishing',False) or bool(self.current.get('workspace')) or bool(self.current.get('published_identity') and not success and not reconciled)
             self.current['reconciled']=reconciled
-            target='RECOVERY_REQUIRED' if unresolved else 'SUCCEEDED' if success else 'FAILED'
-            stage='CLEANUP_REQUIRED' if unresolved else 'COMPLETED' if success else 'FAILED'
+            target='RECOVERY_REQUIRED' if unresolved else 'SUCCEEDED' if success else 'CANCELLED' if cancelled else 'FAILED'
+            stage='CLEANUP_REQUIRED' if unresolved else 'COMPLETED' if success else target
             # A terminal success is not visible until its history event is durable.
             self.current.update(state='RECOVERY_REQUIRED' if unresolved else 'RUNNING',stage=stage,
-                                error=error,finished=self.clock())
+                                error=None if target=='CANCELLED' else error,finished=self.clock())
             self._save()
             try:
                 if self.current.get('event_state')!=target:
-                    event=self.history.add('PUBLICATION_RECOVERY' if reconciled else 'BACKUP','SUCCESS' if reconciled else {'SUCCEEDED':'SUCCESS','FAILED':'FAILED','RECOVERY_REQUIRED':'WARNING'}[target],self.current.get('log','Operation log unavailable'),self.current['archive'])
+                    event=self.history.add('PUBLICATION_RECOVERY' if reconciled else 'BACKUP','SUCCESS' if reconciled else {'SUCCEEDED':'SUCCESS','CANCELLED':'CANCELLED','FAILED':'FAILED','RECOVERY_REQUIRED':'WARNING'}[target],self.current.get('log','Operation log unavailable'),self.current['archive'])
                     self.current.update(event_recorded=event,event_state=target)
                 self.current['state']=target;self._save()
             except Exception:
