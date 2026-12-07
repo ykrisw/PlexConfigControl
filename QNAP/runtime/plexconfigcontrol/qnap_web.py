@@ -29,6 +29,18 @@ class QnapWeb:
 
     def __call__(self,environ,start):
         path=environ.get('PATH_INFO','/');method=environ.get('REQUEST_METHOD','GET')
+        if path=='/api/session' and method=='GET':
+            cookie=SimpleCookie()
+            try:
+                cookie.load(environ.get('HTTP_COOKIE',''))
+            except CookieError:
+                return self.reply(start,'400 Bad Request',{'error':'Invalid cookie','session_check':'COOKIE_INVALID'})
+            def check_session(status,headers,exc_info=None):
+                if status.startswith('401 '):
+                    check='COOKIE_REJECTED' if 'pcc_session' in cookie else 'COOKIE_MISSING'
+                    headers=[*headers,('X-PCC-Session-Check',check)]
+                return start(status,headers,exc_info) if exc_info else start(status,headers)
+            return self.web(environ,check_session)
         if path not in self.GET and path not in self.POST and path not in self.EXTRA:
             return self.web(environ,start)
         respond=lambda code,data:self.reply(start,code,data)

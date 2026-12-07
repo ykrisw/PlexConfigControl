@@ -30,3 +30,16 @@ test('full archive name precedes validation and restore progress in either langu
  }
  assert.equal(labels.restoreProgressName({busy:true,selected:'TEST01_new.tar.gz',snapshot:{operation:{operation:{kind:'RESTORE'},progress:{archive:'UDANY_old.tar.gz'}}}}),'TEST01_new.tar.gz');
 });
+
+const outcomes = await import(new URL('file://'+process.env.PCC_QNAP_SOURCE+'/plexconfigcontrol/static/operation-outcome.mjs'));
+test('clean cancellation and explicit rollback have distinct bilingual outcomes', () => {
+ const archive='PlexConfig_2026.12.07_10.19.50.tar.gz';
+ const publication={status:'NONE',pending:false,archive:null,temporary_file:null};
+ const cancelled={operation:{phase:'CANCELLED',kind:'BACKUP',snapshot_id:null,outcome:{code:'BACKUP_CANCELLED',archive}},publication};
+ assert.match(outcomes.backupResult(cancelled,'en'),/Backup cancelled/);
+ assert.match(outcomes.backupResult(cancelled,'pl'),/anulowano/);
+ assert.equal(outcomes.backupResult({...cancelled,operation:{...cancelled.operation,snapshot_id:'pool/data@backup'}}),'');
+ const rollback={operation:{phase:'SUCCESS',kind:'RESTORE',snapshot_id:null,outcome:{code:'ROLLBACK_COMPLETED',archive}},publication};
+ assert.match(outcomes.restoreResult(rollback,'en'),/previous Plex configuration was restored successfully/);
+ assert.match(outcomes.restoreResult(rollback,'pl'),/Poprzednia konfiguracja Plex została pomyślnie przywrócona/);
+});

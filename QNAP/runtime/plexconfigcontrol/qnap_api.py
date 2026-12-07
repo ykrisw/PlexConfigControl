@@ -89,7 +89,14 @@ class QnapLocalReadOnlyApi:
         The developer lifecycle probe supplies its own stricter ownership guard.
         This transport is not a web/RPC endpoint.
         """
-        if method not in ('GET', 'POST') or path not in (
+        logout = path == '/cgi-bin/authLogout.cgi'
+        if logout:
+            if (method != 'GET' or not isinstance(fields, dict)
+                    or set(fields) != {'sid', 'logout'} or fields['logout'] != '1'
+                    or not isinstance(fields['sid'], str)
+                    or not re.fullmatch(r'[A-Za-z0-9_-]{8,128}', fields['sid'])):
+                raise QnapApiError('QNAP_ENDPOINT_NOT_ALLOWED')
+        elif method not in ('GET', 'POST') or path not in (
                 '/cgi-bin/authLogin.cgi', '/cgi-bin/disk/snapshot.cgi'):
             raise QnapApiError('QNAP_ENDPOINT_NOT_ALLOWED')
         target = path
@@ -140,6 +147,10 @@ class QnapLocalReadOnlyApi:
                     connection.close()
                 except OSError:
                     pass
+        if logout:
+            if len(data) > 1024*1024:
+                raise QnapApiError('QNAP_LOCAL_API_HTTP_ERROR')
+            return None
         if (len(data) > 1024*1024 or b'<!DOCTYPE' in data.upper()
                 or b'<!ENTITY' in data.upper()):
             raise QnapApiError('QNAP_API_INVALID_XML')
@@ -262,3 +273,25 @@ class QnapLocalReadOnlyApi:
     def forget_session(self):
         """Drop this client's session reference; server expiry remains server-owned."""
         self._session = None
+
+    def revoke_session(self, volume_id):
+        """Revoke only this client's SID and require a native expiry response."""
+        try:
+            self.snapshot_count(volume_id)
+        except QnapApiError as error:
+            if str(error)=='QNAP_SESSION_EXPIRED':
+                return
+            raise
+        sid=self._session
+        try:
+            self._exchange_xml('GET','/cgi-bin/authLogout.cgi',{'sid':sid,'logout':'1'})
+        except QnapApiError:
+            # The NAS may close the connection or return an error after logout.
+            pass
+        try:
+            self.snapshot_count(volume_id)
+        except QnapApiError as error:
+            if str(error)=='QNAP_SESSION_EXPIRED':
+                return
+            raise
+        raise QnapApiError('QNAP_SESSION_REVOCATION_UNCONFIRMED')
