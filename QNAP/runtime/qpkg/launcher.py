@@ -435,6 +435,9 @@ def stop():
 def remove():
     stop()
     can_maintain()
+    from plexconfigcontrol.qnap_session import revoke_saved
+    from plexconfigcontrol.qnap_discovery import discover_qnap_plex
+    revoke_saved(OWNER, discover_qnap_plex)
 
 
 def main():

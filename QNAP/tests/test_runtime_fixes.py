@@ -195,6 +195,47 @@ class Restore(unittest.TestCase):
 
 
 class Session(unittest.TestCase):
+    def test_logout_targets_only_saved_sid_and_requires_native_expiry(self):
+        from plexconfigcontrol.qnap_api import QnapApiError, QnapLocalReadOnlyApi
+        from plexconfigcontrol import qnap_session
+        from types import SimpleNamespace
+
+        for accepts_logout in (True, False):
+            with self.subTest(accepts_logout=accepts_logout), tempfile.TemporaryDirectory() as folder:
+                owner = Path(folder)
+                record = owner/'qnap-session.json'
+                private_sid = 'fixture-pcc-sid'
+                other_sid = 'fixture-other-sid'
+                sessions = {private_sid, other_sid}
+                record.write_text(json.dumps({'username':'fixture-user','sid':private_sid}))
+                record.chmod(0o600)
+                client = QnapLocalReadOnlyApi(443)
+                client._session = private_sid
+
+                def exchange(method, path, data):
+                    if path == '/cgi-bin/authLogout.cgi':
+                        self.assertEqual((method,data),('GET',{'sid':private_sid,'logout':'1'}))
+                        if accepts_logout:
+                            sessions.remove(data['sid'])
+                        return None
+                    self.assertEqual((method,path),('GET','/cgi-bin/disk/snapshot.cgi'))
+                    if data['sid'] in sessions:
+                        return ElementTree.fromstring('<r><authPassed>1</authPassed><result>0</result><volumeID>4</volumeID><snapshot_count>0</snapshot_count></r>')
+                    return ElementTree.fromstring('<r><authPassed>0</authPassed></r>')
+
+                with patch.object(client,'_exchange_xml',side_effect=exchange) as native, \
+                     patch.object(qnap_session,'local_api',return_value=client):
+                    if accepts_logout:
+                        qnap_session.revoke_saved(owner, lambda: SimpleNamespace(volume_id=4))
+                        self.assertFalse(record.exists())
+                        self.assertEqual(sessions,{other_sid})
+                    else:
+                        with self.assertRaisesRegex(QnapApiError,'QNAP_SESSION_REVOCATION_UNCONFIRMED'):
+                            qnap_session.revoke_saved(owner, lambda: SimpleNamespace(volume_id=4))
+                        self.assertTrue(record.exists())
+                        self.assertEqual(sessions,{private_sid,other_sid})
+                    self.assertEqual(native.call_count,3)
+
     def test_temporary_network_failure_keeps_existing_authentication(self):
         from plexconfigcontrol import qnap_session
         from plexconfigcontrol.qnap_api import QnapApiError
