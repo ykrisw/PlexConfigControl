@@ -89,7 +89,14 @@ export function mountPanelApp(root) {
       input.readOnly=true;
       try {
         await client.login(password);
-        if (epoch === generation && !stopped) { input.value=''; await showPanels(); }
+        input.value='';
+        try {
+          await client.restoreSession();
+        } catch (failure) {
+          if (failure.status !== 401) throw failure;
+          throw Error('The browser did not establish the secure PCC session. Open the PCC HTTPS address in its own tab and sign in again.');
+        }
+        if (epoch === generation && !stopped) await showPanels();
       } catch (error) {
         if (epoch === generation && !stopped) notice.textContent = error.message;
       } finally { busy = false; button.disabled = false; input.readOnly=false; }

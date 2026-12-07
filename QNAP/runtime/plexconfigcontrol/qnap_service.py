@@ -37,6 +37,7 @@ from .qnap_restore import QnapRestore, QnapRestoreError
 from .qnap_snapshot_probe import OwnedSnapshotProbe, storage_snapshots
 from .qnap_snapshot_reader import open_snapshot_data
 from .qnap_snapshot_reader import QnapSnapshotReadError
+from .qnap_worker import OperationCancelled, check_cancelled, run_interruptible
 
 EVENT_BASE=1_000_000_000
 ACTIVE={'QUEUED','RUNNING','RECOVERY_REQUIRED','VALIDATING','WAITING_FOR_PLEX_STOP'}
@@ -116,6 +117,7 @@ class QnapBackupService:
         self.pointer=self.owner/'qnap-current.json';self.location=self.owner/'archive-location.json'
         self.history=History(self.owner/'qnap-history')
         self.mutex=threading.RLock();self.api=None;self.user=None;self.busy=False;self.auth_busy=False
+        self.stopping=threading.Event()
         self.current=None;self.restore=QnapRestore(self)
         if self.pointer.exists():
             identifier=json.loads(self.pointer.read_text())['request_id']
@@ -126,6 +128,23 @@ class QnapBackupService:
                 self.current['stage']='CLEANUP_REQUIRED';self._save()
         from .qnap_session import start
         start(self)
+
+    def check_cancelled(self):
+        check_cancelled(self.stopping)
+
+    def run_worker(self, argv, **options):
+        return run_interruptible(self.stopping, argv, **options)
+
+    def drain(self):
+        """Close admission, let admitted work reach its safe boundary."""
+        self.stopping.set()
+        with self.mutex:
+            if self.busy or self.auth_busy:
+                return False
+            if (self.current and self.current['state']=='WAITING_FOR_PLEX_STOP'
+                    and not self.current.get('admitted')):
+                self.restore.cancel()
+            return True
 
     def _load(self,identifier):
         if not isinstance(identifier,str) or not re.fullmatch(r'[0-9a-f]{32}',identifier):raise QnapServiceError('Invalid operation identity')
@@ -138,6 +157,7 @@ class QnapBackupService:
         write_record(self.pointer,{'request_id':self.current['request_id']})
 
     def _idle(self):
+        self.check_cancelled()
         if self.busy or self.auth_busy or self.current and (self.current['state'] in ACTIVE or self.current.get('restore',{}).get('workspace_identity')):
             raise QnapServiceError('An operation or recovery must finish first')
 
@@ -235,6 +255,7 @@ class QnapBackupService:
         if not isinstance(password,str) or not 1<=len(password)<=4096 or not isinstance(totp,str) or totp and not re.fullmatch(r'[0-9]{6}',totp):
             raise QnapServiceError('Enter the QNAP password and current six-digit TOTP')
         with self.mutex:
+            self.check_cancelled()
             if self.busy or self.auth_busy:raise QnapServiceError('Wait for the active operation')
             self.auth_busy=True
         api=None
@@ -467,6 +488,8 @@ class QnapBackupService:
             service=self
             class DurableProbe(OwnedSnapshotProbe):
                 def _change(self,function):
+                    if function=='create_snapshot':
+                        service.check_cancelled()
                     service._snapshot_record(self,**({'attempted':True} if function=='create_snapshot' else {'delete_requested':True}))
                     return super()._change(function)
                 def _owned_row(self):
@@ -484,14 +507,20 @@ class QnapBackupService:
                 output=Path(workspace)/'archive.tar.gz';validation=None
                 last=[None,None]
                 def progress(done,total):
+                    self.check_cancelled()
                     percent=int(100*done/total)//5 if total else None
                     if [percent,total]!=last or done==0:
                         last[:]=[percent,total];self._progress('VERIFYING_ARCHIVE',done,total)
                 def capture(identifier,baseline):
                     nonlocal validation
                     with open_snapshot_data(installation,identifier,baseline) as source:
+                        # Persist the ZFS binding before cancellation can end
+                        # capture. Deletion must verify this exact snapshot.
+                        probe.storage_identifier=source.storage_identity
+                        self._snapshot_record(probe)
                         try:
-                            validation=capture_snapshot_archive(source,output,self.private_tar,preserve_symlinks=True,verification_progress=progress)
+                            validation=capture_snapshot_archive(source,output,self.private_tar,preserve_symlinks=True,
+                                verification_progress=progress,runner=self.run_worker,cancel=self.check_cancelled)
                         except (InvalidArchive,BackupArchiveError) as error:
                             raise QnapSnapshotReadError('BACKUP_VALIDATION: '+str(error)) from error
                         return source.storage_identity
@@ -501,12 +530,13 @@ class QnapBackupService:
                 result=probe.run()
                 if result['error'] or not result['readable'] or not result['cleanup_confirmed']:
                     raise QnapServiceError('Backup verification/cleanup failed: '+str(result['error'] or result['cleanup_error']))
+                self.check_cancelled()
                 self._publish(output,validation)
                 log.write('SHA-256: '+validation.sha256+'\nFiles: '+str(validation.files)+'\nVerified bytes: '+str(validation.bytes_read)+'\n')
             log.write('Backup completed. Owned snapshot removal confirmed by API and ZFS.\n')
             success=True
         except BaseException as error:
-            message=str(error) if isinstance(error,(QnapServiceError,QnapApiError,QnapRestoreError)) else type(error).__name__
+            message=str(error) if isinstance(error,(QnapServiceError,QnapApiError,QnapRestoreError,OperationCancelled)) else type(error).__name__
             error_message=message
             if log:
                 try:log.write('Backup failed: '+message+'\n')
@@ -588,6 +618,7 @@ class QnapBackupService:
 
     def recover(self):
         with self.mutex:
+            self.check_cancelled()
             if self.busy or self.auth_busy or self.api is None or not self.current or self.current['state']!='RECOVERY_REQUIRED':
                 raise QnapServiceError('Authenticate before recovering the recorded operation')
             self.busy=True
@@ -687,6 +718,7 @@ class QnapBackupService:
             return result
 
     def dispatch(self,action,data):
+        self.check_cancelled()
         if action=='restore_validate':return self.restore.start_validation(data)
         if action=='restore_readiness':return self.restore.readiness()
         if action=='restore_execute':return self.restore.execute(data)

@@ -166,11 +166,12 @@ class StatusHandler(socketserver.StreamRequestHandler):
             from plexconfigcontrol.qnap_service import QnapServiceError
             from plexconfigcontrol.qnap_restore import QnapRestoreError
             from plexconfigcontrol.qnap_api import QnapApiError
+            from plexconfigcontrol.qnap_worker import OperationCancelled
             try:
                 data=json.loads(line)
                 if not isinstance(data,dict) or set(data)!={'action','data'} or not isinstance(data['action'],str) or not isinstance(data['data'],dict):raise ValueError()
                 result={'ok':True,'result':self.server.service.dispatch(data['action'],data['data'])}
-            except (QnapServiceError,QnapApiError,QnapRestoreError) as error:result={'ok':False,'error':str(error)}
+            except (QnapServiceError,QnapApiError,QnapRestoreError,OperationCancelled) as error:result={'ok':False,'error':str(error)}
             except (ValueError,TypeError,KeyError):result={'ok':False,'error':'Invalid QNAP service request'}
             except Exception:result={'ok':False,'error':'QNAP operation could not be confirmed; review its status'}
         try:self.wfile.write(json.dumps(result).encode()+b'\n')
@@ -287,10 +288,10 @@ def supervise():
     server.daemon_threads=True;server.panel_uid=config['uid']
     os.chown(SOCKET,0,config['uid']);os.chmod(SOCKET,0o660)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-    stopping=threading.Event()
+    stop_requested=False
     def request_stop(*args):
-        # Refuse a routine stop while a root worker is using its owned snapshot.
-        if not server.service.busy:stopping.set()
+        nonlocal stop_requested
+        stop_requested=True
     signal.signal(signal.SIGTERM,request_stop)
     signal.signal(signal.SIGINT,request_stop)
     child=None
@@ -307,7 +308,15 @@ def supervise():
             child.wait()
     try:
         child=start()
-        while not stopping.wait(1):
+        while True:
+            if stop_requested:
+                if server.service.drain():
+                    break
+                time.sleep(0.25)
+                continue
+            time.sleep(1)
+            if stop_requested:
+                continue
             if child.poll() is not None:raise RuntimeError('Unprivileged panel stopped')
             complete=PANEL/'setup-complete.json'
             if complete.exists():
@@ -320,10 +329,20 @@ def supervise():
                     stop_child();config['port']=selected['port'];write_json(CONFIG,config);child=start()
                 complete.unlink()
     finally:
-        stop_child();server.shutdown();server.server_close()
-        SOCKET.unlink(missing_ok=True);PID.unlink(missing_ok=True)
-        (VAR/'service.pid').unlink(missing_ok=True)
-        os.close(lock)
+        server.service.stopping.set()
+        try:
+            stop_child()
+        finally:
+            server.shutdown();server.server_close()
+            # Do not release the lifetime lock while an admitted operation
+            # may still own a snapshot, archive process or Restore workspace.
+            try:
+                while not server.service.drain():
+                    time.sleep(0.25)
+            finally:
+                SOCKET.unlink(missing_ok=True);PID.unlink(missing_ok=True)
+                (VAR/'service.pid').unlink(missing_ok=True)
+                os.close(lock)
 
 
 def status():
@@ -345,13 +364,19 @@ def status():
     finally:connection.close()
 
 
-def can_maintain():
+def can_maintain(*, drain=False):
     pointer=OWNER/'qnap-current.json'
     if pointer.exists():
         identifier=read_private_record(pointer)['request_id']
         if not isinstance(identifier,str) or not re.fullmatch(r'[0-9a-f]{32}',identifier):raise ValueError('Invalid operation record')
         job=read_private_record(OWNER/'qnap-jobs'/(identifier+'.json'),262144)
-        if job['state'] in ('QUEUED','RUNNING','RECOVERY_REQUIRED','VALIDATING','WAITING_FOR_PLEX_STOP') or job.get('restore',{}).get('workspace_identity'):
+        if drain and (job.get('kind'),job['state']) in {
+            ('BACKUP','QUEUED'),('BACKUP','RUNNING'),('RESTORE','VALIDATING'),
+            ('RESTORE','WAITING_FOR_PLEX_STOP'),('RESTORE','QUEUED'),('RESTORE','RUNNING'),
+        }:
+            return
+        if (job['state'] in ('QUEUED','RUNNING','RECOVERY_REQUIRED','VALIDATING','WAITING_FOR_PLEX_STOP')
+                or job.get('restore',{}).get('workspace_identity')):
             raise RuntimeError('Finish the active backup or its recorded recovery before stopping, updating or removing PCC')
 
 
@@ -378,7 +403,7 @@ def require_stopped():
 
 
 def stop():
-    can_maintain()
+    can_maintain(drain=True)
     if not PID.exists():
         require_stopped()
         return
@@ -399,13 +424,17 @@ def stop():
                 except RuntimeError:
                     pass
                 else:
-                    can_maintain()
                     return
             time.sleep(1)
         raise RuntimeError('Supervisor did not stop; no unverified kill was sent')
     except FileNotFoundError:
         require_stopped()
         PID.unlink(missing_ok=True)
+
+
+def remove():
+    stop()
+    can_maintain()
 
 
 def main():
@@ -416,6 +445,7 @@ def main():
     elif action==['--supervise']:supervise()
     elif action==['--web-child']:web_child()
     elif action==['--stop']:stop()
+    elif action==['--remove']:remove()
     elif action==['--can-maintain']:can_maintain()
     elif action==['--status']:status()
     else:raise ValueError('Select one package lifecycle action')

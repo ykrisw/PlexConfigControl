@@ -13,6 +13,7 @@ import re
 import shutil
 import stat
 import subprocess
+from functools import partial
 import tarfile
 import threading
 import time
@@ -159,7 +160,7 @@ def tree_digest(root,*,sync=False):
     return digest.hexdigest()
 
 
-def trusted_sqlite(installation,workspace,database,sql,*,timeout=1800):
+def trusted_sqlite(installation,workspace,database,sql,*,timeout=1800,runner=subprocess.run):
     root=Path(installation.install_directory)
     candidates=[]
     for path in (root/'Plex SQLite',root/'Resources/Plex SQLite'):
@@ -172,14 +173,14 @@ def trusted_sqlite(installation,workspace,database,sql,*,timeout=1800):
     if len(candidates)!=1:raise QnapRestoreError('One trusted Plex SQLite executable is required')
     env={'PATH':'/bin:/usr/bin:/usr/local/bin','LANG':'C','LC_ALL':'C','HOME':str(workspace),'TMPDIR':str(workspace),
          'SQLITE_HISTORY':'/dev/null','LD_LIBRARY_PATH':str(root/'lib')+':'+str(root)}
-    result=subprocess.run([str(candidates[0]),'-batch','-noheader','-init','/dev/null',str(database),sql],
+    result=runner([str(candidates[0]),'-batch','-noheader','-init','/dev/null',str(database),sql],
                           cwd=workspace,env=env,capture_output=True,text=True,timeout=timeout,check=False)
     if result.returncode:raise QnapRestoreError('Plex SQLite integrity check failed')
     return result.stdout.strip()
 
 
-def check_databases(installation,workspace,prepared,report):
-    result=trusted_sqlite(installation,workspace,':memory:','SELECT sqlite_version(); PRAGMA integrity_check;',timeout=20).splitlines()
+def check_databases(installation,workspace,prepared,report,*,sqlite=trusted_sqlite):
+    result=sqlite(installation,workspace,':memory:','SELECT sqlite_version(); PRAGMA integrity_check;',timeout=20).splitlines()
     if len(result)!=2 or result[1]!='ok':raise QnapRestoreError('Plex SQLite self-test failed')
     database=prepared/'Plug-in Support/Databases'
     for directory in (prepared,prepared/'Plug-in Support',database):
@@ -194,14 +195,15 @@ def check_databases(installation,workspace,prepared,report):
             if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:raise QnapRestoreError('Unsafe database or recovery sidecar')
             if suffix=='-shm':path.unlink()  # Staging only. Persistent WAL/journal remain.
         report('CHECKING_DATABASE',name)
-        if trusted_sqlite(installation,workspace,database/name,'PRAGMA integrity_check;')!='ok':raise QnapRestoreError('Prepared Plex database failed integrity check')
+        if sqlite(installation,workspace,database/name,'PRAGMA integrity_check;')!='ok':raise QnapRestoreError('Prepared Plex database failed integrity check')
         report('DATABASE_OK',name)
 
 
-def inspect_archive(path,progress=None):
+def inspect_archive(path,progress=None,*,cancel=lambda:None):
     links={};ancestors={'config','config/Library','config/Library/Application Support'};base=BASE.rstrip('/')
     with tarfile.open(path,'r|gz') as archive:
         for index,member in enumerate(archive):
+            cancel()
             if index>=2_000_000:raise InvalidArchive('Too many entries')
             name=member.name.rstrip('/')
             if name in ancestors or name==base:
@@ -214,10 +216,10 @@ def inspect_archive(path,progress=None):
     return result,links
 
 
-def extract_private(archive,workspace,binary,validation,links,progress):
+def extract_private(archive,workspace,binary,validation,links,progress,*,runner=subprocess.run):
     destination=workspace/'extracted';destination.mkdir(mode=0o700)
     if shutil.disk_usage(workspace).free<validation.bytes_read+1024**3:raise QnapRestoreError('Insufficient free space for prepared Restore plus 1 GiB')
-    result=subprocess.run([str(binary),'--acls','--xattrs','--xattrs-include=*','--numeric-owner','--same-owner','--same-permissions',
+    result=runner([str(binary),'--acls','--xattrs','--xattrs-include=*','--numeric-owner','--same-owner','--same-permissions',
         '--no-wildcards','--anchored',*['--exclude='+name for name in links],'-xzpf',str(archive),'-C',str(destination)],
         stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,check=False)
     if result.returncode:raise QnapRestoreError('GNU tar extraction failed')
@@ -284,6 +286,7 @@ class QnapRestore:
             with destination.open('xb') as output:
                 os.chmod(destination,0o600);done=0
                 while chunk:=source.read(1024*1024):
+                    self.s.check_cancelled()
                     output.write(chunk);done+=len(chunk)
                     if done>before.st_size:raise QnapRestoreError('Archive changed during staging')
                 output.flush();os.fsync(output.fileno())
@@ -298,18 +301,23 @@ class QnapRestore:
             binding,path=s._binding()
             if binding!=self.job['destination']:raise QnapRestoreError('Archive folder changed')
             self.job['file_identity']=self._copy_archive(path/self.job['archive'],work/'source.tar.gz');s._save()
-            def progress(stage,done):s._progress(stage,done)
-            validation,links=inspect_archive(work/'source.tar.gz',progress)
+            def progress(stage,done):
+                s.check_cancelled()
+                s._progress(stage,done)
+            validation,links=inspect_archive(work/'source.tar.gz',progress,cancel=s.check_cancelled)
             self.job.update(sha256=validation.sha256,files=validation.files,bytes=validation.bytes_read);s._save();s._progress('STAGING_ARCHIVE')
-            prepared=extract_private(work/'source.tar.gz',work,s.private_tar,validation,links,lambda done,total:s._progress('VERIFYING_RESTORE',done,total))
+            prepared=extract_private(work/'source.tar.gz',work,s.private_tar,validation,links,
+                                     lambda done,total:progress('VERIFYING_RESTORE',done),runner=s.run_worker)
             os.rename(prepared,work/'prepared');sync_directory(work)
-            check_databases(installation,work,work/'prepared',lambda stage,value:log.write(stage+': '+value+'\n'))
+            check_databases(installation,work,work/'prepared',lambda stage,value:log.write(stage+': '+value+'\n'),
+                            sqlite=partial(trusted_sqlite,runner=s.run_worker))
             pid=work/'prepared/plexmediaserver.pid'
             if pid.exists() or pid.is_symlink():
                 info=pid.lstat()
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:raise QnapRestoreError('Invalid private staging PID file')
                 pid.unlink();log.write('Removed stale PID from private staging only.\n')
             self.record.update(prepared=identity(work/'prepared'),prepared_digest=tree_digest(work/'prepared',sync=True),phase='READY')
+            s.check_cancelled()
             if identity(live)!=self.record['original'] or self.record['prepared'][0]!=self.record['original'][0]:raise QnapRestoreError('Plex directory identity changed')
             log.write('SHA-256: '+validation.sha256+'\nFull extraction/byte/symlink comparison and both database checks: OK.\nWaiting for manual Plex stop.\n')
             log.flush();os.fsync(log.fileno());log.close();log=None
@@ -352,6 +360,7 @@ class QnapRestore:
         request=parse_restore_request(data);s=self.s
         digest=hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
         with s.mutex:
+            s.check_cancelled()
             old=s._load(request.request_id)
             if old:
                 if old.get('request_digest')!=digest:raise QnapRestoreError('Operation request identity changed')
@@ -534,6 +543,7 @@ class QnapRestore:
         if not isinstance(data,dict) or set(data)!={'action','confirmed'} or data['confirmed'] is not True or data['action'] not in ('accept','rollback'):raise QnapRestoreError('Confirm acceptance or rollback of the retained Restore')
         s=self.s
         with s.mutex:
+            s.check_cancelled()
             if s.busy or s.auth_busy or self.job['state'] not in ('SUCCEEDED','FAILED') or not self.record.get('retained'):raise QnapRestoreError('No completed Restore is awaiting review')
             if s.api is None:raise QnapRestoreError('Sign in to QNAP before confirming Restore')
             self.record['review_action']=data['action'];s._save()

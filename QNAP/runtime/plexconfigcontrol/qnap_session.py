@@ -19,7 +19,7 @@ def remember(service):
 def tick(service):
     from .qnap_service import administrator
     with service.mutex:
-        if service.auth_busy:return
+        if service.auth_busy or service.stopping.is_set():return
         path=service.owner/'qnap-session.json'
         api=service.api
         restoring=api is None
@@ -52,8 +52,8 @@ def tick(service):
 
 def start(service):
     def loop():
-        while True:
+        while not service.stopping.is_set():
             try:tick(service)
             except Exception:pass
-            threading.Event().wait(60)
+            service.stopping.wait(60)
     threading.Thread(target=loop,name='pcc-nas-session',daemon=True).start()

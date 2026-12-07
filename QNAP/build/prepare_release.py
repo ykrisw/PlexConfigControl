@@ -66,7 +66,7 @@ def prepare(destination):
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(archive.read(member))
-    for relative in ('plexconfigcontrol/qnap_api.py','plexconfigcontrol/qnap_restore.py','plexconfigcontrol/qnap_service.py','plexconfigcontrol/qnap_web.py','plexconfigcontrol/qnap_eventlog.py','plexconfigcontrol/qnap_session.py','qpkg/launcher.py'):
+    for relative in ('plexconfigcontrol/qnap_api.py','plexconfigcontrol/qnap_restore.py','plexconfigcontrol/qnap_service.py','plexconfigcontrol/qnap_web.py','plexconfigcontrol/qnap_eventlog.py','plexconfigcontrol/qnap_session.py','plexconfigcontrol/qnap_worker.py','qpkg/launcher.py'):
         target=destination / ('deploy/qnap/'+relative if relative.startswith('qpkg/') else relative)
         shutil.copy2(ROOT/'runtime'/relative,target)
     control=destination/'deploy/qnap/qpkg'
@@ -76,6 +76,11 @@ def prepare(destination):
     block="    if ! /usr/local/bin/python3 - <<'PCC_ORPHAN_PY'\n"+orphan+"\nPCC_ORPHAN_PY\n    then\n        err_log \"PCC process cleanup failed; no unverified kill was sent.\"\n        return 1\n    fi"
     assert routines.count('    # PCC_ORPHAN_CLEANUP')==1
     (control/'package_routines').write_text(routines.replace('    # PCC_ORPHAN_CLEANUP',block))
+    service = control / 'PCC.sh'
+    code = service.read_text()
+    old = ' stop|remove) "$PYTHON" -I -S "$LAUNCHER" --stop ;;'
+    assert code.count(old) == 1
+    service.write_text(code.replace(old, ' stop|remove) exec "$PYTHON" -I -S "$LAUNCHER" "--$1" ;;'))
     static = destination / "plexconfigcontrol/static"
     for name in FRONTEND:
         shutil.copy2(ROOT / "shared-ui" / name, static / name)
@@ -88,13 +93,59 @@ def prepare(destination):
     tools = static / "qnap-tools.mjs"
     text = tools.read_text()
     text = text.replace("info?.username||'ykrisw'", "info?.username||''")
+    text = text.replace("let language='en',csrf=null", "let csrf=null")
+    text = text.replace("language==='pl'?", "document.documentElement.lang==='pl'?")
+    text = text.replace("    const prefs=await request('/api/settings');language=prefs.language;\n", "")
+    text = text.replace("attributeFilter:['data-theme']});",
+                        "attributeFilter:['data-theme']});\n"
+                        "new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});")
+    text = text.replace("function form(title,fields){", "function form(title,fields,confirmation=false){")
+    text = text.replace("tx('Save','Zapisz');",
+                        "confirmation?tx('Confirm','Potwierdź'):tx('Save','Zapisz');")
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if any(value in line for value in ("const f=form(tx('Recover the recorded operation'",
+                                           "const f=form(tx('Return to previous configuration'",
+                                           "const f=form(tx('Confirm Restore review'")):
+            last = index if line.endswith("`);\n") else index + 1
+            assert lines[last].endswith("`);\n")
+            lines[last] = lines[last][:-3] + ",true);\n"
+    text = ''.join(lines)
     totp = 'name="totp" type="password" inputmode="numeric"'
     if text.count(totp) != 1:
         raise ValueError("Unexpected QNAP TOTP input")
     tools.write_text(text.replace(totp, 'name="totp" type="text" inputmode="numeric"'))
     fix_login_notice(destination)
+    backup = destination / 'plexconfigcontrol/backup_archive.py'
+    code = backup.read_text()
+    code = code.replace('all_xattrs=False, preserve_symlinks=False):',
+                        'all_xattrs=False, preserve_symlinks=False, cancel=lambda: None):', 1)
+    old = 'validation=validate_archive(output, expected_symlinks=archive_links) if preserve_symlinks else validate_archive(output)'
+    assert code.count(old) == 1
+    backup.write_text(code.replace(old, """options = {'expected_symlinks': archive_links} if preserve_symlinks else {}
+        validation=validate_archive(output, progress_callback=lambda stage, done: cancel(), **options)"""))
+    capture = destination / 'plexconfigcontrol/qnap_archive_capture.py'
+    code = capture.read_text()
+    assert code.count('preserve_symlinks=False):') == code.count('tar_runner=run_tar,') == 1
+    capture.write_text(code.replace('preserve_symlinks=False):', 'preserve_symlinks=False, cancel=lambda: None):')
+                       .replace('tar_runner=run_tar,', 'tar_runner=run_tar, cancel=cancel,'))
     css = (static / "qnap-tools.css").read_text()
     assert "row-gap:34px" in css and "row-gap:12px" in css
+    (static / "qnap-tools.css").write_text(css + """
+html, body { margin: 0; min-height: 100%; }
+.pcc-shell :is(button, input[type=password], input[type=text]),
+.pcc-qnap-dialog :is(button, input) {
+  -webkit-appearance: none;
+  appearance: none;
+}
+""")
+    import re
+    for name in ('panel-app.css', 'panel-layout.css', 'approved-appearance.css',
+                 'qnap-tools.css', 'restore-view.css'):
+        path = static / name
+        # Leave intentional circles expressed in percentages alone.
+        path.write_text(re.sub(r'border-radius:\s*(?:[1-9]\d*(?:\.\d+)?px|0)(?:\s+(?:[1-9]\d*(?:\.\d+)?px|0))*\s*(?=[;}])',
+                               'border-radius:0', path.read_text()))
     login = (static / "panel-app.mjs").read_text()
     assert "const existing=root.querySelector('.pcc-login')" in login
     assert "input.readOnly=true" in login
@@ -106,8 +157,8 @@ def prepare(destination):
     for file in static.glob("*.mjs"):
         subprocess.run(["node", "--check", str(file)], check=True)
     versions = {
-        destination / "plexconfigcontrol/__init__.py": "1.6.5-rc.3",
-        static / "settings-view.mjs": "1.6.5 PREVIEW 3",
+        destination / "plexconfigcontrol/__init__.py": "1.6.5",
+        static / "settings-view.mjs": "1.6.5",
     }
     for file, version in versions.items():
         text = file.read_text()

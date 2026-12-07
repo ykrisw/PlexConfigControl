@@ -72,7 +72,7 @@ export function mountRestoreView(root, client, {language='en'}={}) {
     if(resultPlex.hidden)return;
     const labels={
       RUNNING:tx('Plex is running.','Plex działa.'),
-      STOPPED:tx('Plex is stopped. Start it manually in TrueNAS Apps.','Plex jest zatrzymany. Uruchom go ręcznie w TrueNAS Apps.'),
+      STOPPED:tx('Plex is stopped. Start it manually in QNAP App Center.','Plex jest zatrzymany. Uruchom go ręcznie w QNAP App Center.'),
       UNKNOWN:tx('Plex status is unknown.','Stan Plexa jest nieznany.'),
     };
     const message=' '+(labels[status.dataset.plexState]||labels.UNKNOWN);

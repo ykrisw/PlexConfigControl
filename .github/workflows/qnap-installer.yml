@@ -1,15 +1,15 @@
-name: QNAP 1.6.5 Preview 3 qualification
+name: QNAP 1.6.5 qualification
 on:
   workflow_dispatch:
   push:
-    branches: [develop/1.6.5]
+    branches: [qualification/qnap-1.6.5]
 defaults:
   run:
     working-directory: QNAP
 permissions:
   contents: read
 concurrency:
-  group: qnap-installer-1.6.5-preview
+  group: qnap-installer-1.6.5-qualification
   cancel-in-progress: true
 jobs:
   notice-ui:
@@ -91,32 +91,32 @@ jobs:
                   assert "./" + name in names, name
           from pathlib import Path
           cfg = Path(".qnap-build/output/verified-qpkg/qpkg.cfg").read_text()
-          assert 'QPKG_VER="1.6.5-rc.3"' in cfg
+          assert 'QPKG_VER="1.6.5"' in cfg
           assert 'QPKG_AUTHOR="Krzysztof Wojciechowski"' in cfg
           assert 'Plex configuration backup and restore with data verification.' in cfg
           with tarfile.open(".qnap-build/output/verified-qpkg/data.tar.gz") as archive:
               settings = archive.extractfile("./app/plexconfigcontrol/static/settings-view.mjs").read().decode()
-              assert "'[data-version]':'1.6.5 PREVIEW 3'" in settings
-          print("QNAP version 1.6.5 Preview 3, publisher, summary, icons and refresh asset: OK")
+              assert "'[data-version]':'1.6.5'" in settings
+          print("QNAP version 1.6.5, publisher, summary, icons and refresh asset: OK")
           PY
           mkdir -p qnap-release
-          cp .qnap-build/output/release/PCC_1.6.5-rc.3_x86_64.qpkg qnap-release/PlexConfigControl_v1.6.5_QuTShero_x86-64_PREVIEW3.qpkg
+          cp .qnap-build/output/release/PCC_1.6.5_x86_64.qpkg qnap-release/PlexConfigControl_v1.6.5_QuTShero_x86-64.qpkg
           cp .qnap-build/output/release/build-result.json qnap-release/
           cp .qnap-build/source/deploy/qnap/qpkg/icons/PCC_80.png qnap-release/PlexConfigControl_80.png
           cd qnap-release
-          sha256sum PlexConfigControl_v1.6.5_QuTShero_x86-64_PREVIEW3.qpkg > SHA256SUMS_QNAP
+          sha256sum PlexConfigControl_v1.6.5_QuTShero_x86-64.qpkg > SHA256SUMS_QNAP
       - name: Verify fresh install using the actual packaged server and service UID
-        run: sudo --preserve-env=GITHUB_ACTIONS "$(command -v python)" tests/packaged_install_e2e.py qnap-release/PlexConfigControl_v1.6.5_QuTShero_x86-64_PREVIEW3.qpkg
+        run: sudo --preserve-env=GITHUB_ACTIONS "$(command -v python)" tests/packaged_install_e2e.py qnap-release/PlexConfigControl_v1.6.5_QuTShero_x86-64.qpkg
       - name: Verify in-place update from the published FINAL STABLE QPKG
         run: |
           curl -fsSL --retry 2 -o .qnap-build/stable.qpkg https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg
           echo '42ce564e5581ad625077c3f29c19026db1add6a7608d4502be9be821571be881  .qnap-build/stable.qpkg' | sha256sum --strict -c -
           sudo --preserve-env=GITHUB_ACTIONS "$(command -v python)" tests/packaged_install_e2e.py \
-            qnap-release/PlexConfigControl_v1.6.5_QuTShero_x86-64_PREVIEW3.qpkg --upgrade-from .qnap-build/stable.qpkg
+            qnap-release/PlexConfigControl_v1.6.5_QuTShero_x86-64.qpkg --upgrade-from .qnap-build/stable.qpkg
       - name: Retain source and built installer
         uses: actions/upload-artifact@v4
         with:
-          name: qnap-preview3-distribution-input
+          name: qnap-1.6.5-distribution-input
           path: QNAP/qnap-release/
           retention-days: 7
           if-no-files-found: error
@@ -126,17 +126,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: qnap-preview3-distribution-input
+          name: qnap-1.6.5-distribution-input
           path: release
       - name: Verify the downloaded QPKG
         working-directory: release
         run: |
           sha256sum --strict -c SHA256SUMS_QNAP
-          echo "::notice title=Installer bytes::$(stat -c %s PlexConfigControl_v1.6.5_QuTShero_x86-64_PREVIEW3.qpkg)"
+          echo "::notice title=Installer bytes::$(stat -c %s PlexConfigControl_v1.6.5_QuTShero_x86-64.qpkg)"
           echo "::notice title=QNAP sha256::$(cat SHA256SUMS_QNAP)"
       - uses: actions/upload-artifact@v4
         with:
-          name: PlexConfigControl-QNAP-1.6.5-PREVIEW3
+          name: PlexConfigControl-QNAP-1.6.5-qualification
           path: release/*
           retention-days: 90
           if-no-files-found: error

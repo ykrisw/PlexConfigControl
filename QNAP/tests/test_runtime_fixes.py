@@ -4,25 +4,30 @@ import ctypes
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
 import threading
 import unittest
+from xml.etree import ElementTree
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.environ['PCC_QNAP_SOURCE'])
 from plexconfigcontrol.qnap_eventlog import LoggedPanelHistory, panel_event, flush_events
 from plexconfigcontrol import qnap_restore as restore
 from plexconfigcontrol.qnap_discovery import QnapPlexInstallation
+from plexconfigcontrol.qnap_worker import check_cancelled
 
 class Service:
     def __init__(self,root):
         self.owner=root/'owner';self.owner.mkdir()
         self.location=self.owner/'location.json';self.mutex=threading.RLock();self.busy=False;self.api=object()
+        self.stopping=threading.Event()
         self.folder=root/'archives';self.folder.mkdir();(self.folder/'Logs').mkdir()
         i=(self.folder/'Logs').stat();self.binding={'logs_identity':[i.st_dev,i.st_ino],'uid':os.getuid(),'gid':os.getgid()}
     def _binding(self):return self.binding,self.folder
+    def check_cancelled(self):check_cancelled(self.stopping)
 
 class Events(unittest.TestCase):
     def test_photo_event_queues_before_folder_and_survives_history_clear(self):
@@ -249,6 +254,90 @@ class Registration(unittest.TestCase):
 
 
 class BackupRecovery(unittest.TestCase):
+    def test_stop_during_archive_drains_worker_and_removes_only_owned_snapshot(self):
+        from plexconfigcontrol import qnap_service as module
+        from plexconfigcontrol.qnap_worker import OperationCancelled
+        for deletion_fails in (False, True):
+            with self.subTest(deletion_fails=deletion_fails), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                owner = root/'owner'
+                owner.mkdir(mode=0o700)
+                live = root/'Plex'
+                live.mkdir()
+                keep = live/'database'
+                keep.write_text('existing Plex data')
+                archives = root/'archives'
+                archives.mkdir()
+                completed = archives/'completed.tar.gz'
+                completed.write_bytes(b'completed backup')
+                installation = QnapPlexInstallation('1',False,str(root/'pkg'),str(live),'pool/data',str(root),'Plex',4)
+                foreign = {'id':'1','name':'manual'}
+                rows = [foreign]
+                storage = {'pool/data@manual'}
+                started = root/'archive-process'
+                deletion_attempts = []
+
+                def exchange(method,path,fields):
+                    if fields['func']=='create_snapshot':
+                        rows.append({'id':'2','name':fields['snapshot_name']})
+                        storage.add('pool/data@owned')
+                        return ElementTree.fromstring('<response><result>0</result><authPassed>1</authPassed></response>')
+                    deletion_attempts.append(fields['snapshotID'])
+                    if deletion_fails:
+                        return ElementTree.fromstring('<response><result>4</result><authPassed>1</authPassed></response>')
+                    rows.pop()
+                    storage.remove('pool/data@owned')
+                    return ElementTree.fromstring('<response><result>0</result><authPassed>1</authPassed></response>')
+
+                @contextlib.contextmanager
+                def mounted(*args):
+                    yield Mock(storage_identity='pool/data@owned')
+
+                def archive(source,output,private_tar,*,runner,**options):
+                    Path(output).write_bytes(b'partial archive')
+                    runner([sys.executable,'-c','import os, pathlib, sys, time; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(30)',str(started)],
+                           stderr=subprocess.PIPE)
+
+                service = module.QnapBackupService(owner,root/'tar',discover=lambda:installation)
+                service.api = Mock(_session='fixture-only', snapshots=lambda volume: list(rows),
+                                   snapshot_count=lambda volume:len(rows), _exchange_xml=exchange)
+                service._open_log = lambda: (root/'backup.log').open('w')
+                service.current = {'request_id':'a'*32,'archive':'new.tar.gz','state':'QUEUED','kind':'BACKUP',
+                                   'installation':module.asdict(installation)}
+                service.busy = True
+                import plexconfigcontrol.qnap_snapshot_probe as probe
+                with patch.object(probe,'storage_snapshots',side_effect=lambda target: set(storage)), \
+                     patch.object(module,'capture_snapshot_archive',side_effect=archive), \
+                     patch.object(module,'open_snapshot_data',side_effect=mounted):
+                    worker=threading.Thread(target=service._backup)
+                    worker.start()
+                    try:
+                        for attempt in range(200):
+                            if started.exists() and started.stat().st_size:
+                                break
+                            threading.Event().wait(0.01)
+                        self.assertTrue(started.exists())
+                        pid=int(started.read_text())
+                        self.assertFalse(service.drain())
+                        with self.assertRaises(OperationCancelled):
+                            service.dispatch('backup',{})
+                    finally:
+                        service.stopping.set()
+                        worker.join(timeout=8)
+                self.assertFalse(worker.is_alive())
+                self.assertTrue(service.drain())
+                self.assertFalse(Path('/proc',str(pid)).exists())
+                self.assertFalse((owner/('backup-'+'a'*32)).exists())
+                self.assertEqual(deletion_attempts,['2'])
+                self.assertEqual(rows[0],foreign)
+                self.assertEqual([row['id'] for row in rows],['1','2'] if deletion_fails else ['1'])
+                self.assertIn('pool/data@manual',storage)
+                self.assertEqual(completed.read_bytes(),b'completed backup')
+                self.assertEqual(keep.read_text(),'existing Plex data')
+                self.assertEqual(service.current['state'],'RECOVERY_REQUIRED' if deletion_fails else 'FAILED')
+                self.assertEqual(service.current['snapshot']['cleanup_confirmed'],not deletion_fails)
+                self.assertEqual(service.current['snapshot']['storage'],'pool/data@owned')
+
     def test_missing_published_archive_does_not_keep_backup_blocked(self):
         from plexconfigcontrol.qnap_service import QnapBackupService
         from plexconfigcontrol.archive_store import file_identity
@@ -257,6 +346,7 @@ class BackupRecovery(unittest.TestCase):
             root = Path(folder)
             service = QnapBackupService.__new__(QnapBackupService)
             service.mutex = threading.RLock()
+            service.stopping = threading.Event()
             service.busy = True
             service.auth_busy = False
             service.history = Mock()
@@ -300,6 +390,7 @@ class ArchiveDeletion(unittest.TestCase):
             first.write_bytes(b'first');second.write_bytes(b'second')
             s=QnapBackupService.__new__(QnapBackupService)
             s.mutex=threading.RLock();s.busy=False;s.auth_busy=False
+            s.stopping=threading.Event()
             s.api=object();s.user=object();s.current=None
             from unittest.mock import Mock
             s.history=Mock()
