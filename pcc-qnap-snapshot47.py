@@ -266,11 +266,13 @@ class QnapLocalReadOnlyApi:
 
 # One-off owner procedure. The QNAP transport above is identical to Preview 3.
 import argparse
-import getpass
+import errno
 from pathlib import PurePosixPath
+import signal
 import subprocess
+import sys
+import termios
 import time
-import warnings
 
 DATASET = 'zpool1/zfs530'
 TARGET = DATASET + '@snapshot47'
@@ -281,6 +283,116 @@ CERTIFICATE = '/etc/stunnel/stunnel.pem'
 
 class Stop(RuntimeError):
     pass
+
+
+class TerminalUnavailable(Stop):
+    """A terminal can be rejected before a secret is read."""
+
+
+def terminal_call(source, stage, function, *args, failure=Stop):
+    try:
+        return function(*args)
+    except (OSError, termios.error) as error:
+        code = error.args[0] if error.args else None
+        name = errno.errorcode.get(code, 'UNKNOWN')
+        raise failure(f'{source}: {stage} ({name}).') from None
+
+
+def read_secret_on_terminal(fd, source, prompt):
+    saved = terminal_call(source, 'odczyt ustawień terminala', termios.tcgetattr, fd,
+                          failure=TerminalUnavailable)
+    try:
+        foreground = os.tcgetpgrp(fd)
+    except OSError as error:
+        if error.errno != errno.ENOTTY:
+            name = errno.errorcode.get(error.errno, 'UNKNOWN')
+            raise TerminalUnavailable(f'{source}: odczyt grupy terminala ({name}).') from None
+        # A passed-in PTY can accept termios even without a controlling terminal.
+    else:
+        if foreground != os.getpgrp():
+            raise TerminalUnavailable(f'{source}: proces nie jest w grupie pierwszoplanowej.')
+
+    quiet = saved[:]
+    quiet[0] = (quiet[0] | termios.ICRNL) & ~(termios.IGNCR | termios.INLCR)
+    quiet[3] = (quiet[3] | termios.ICANON | termios.ISIG) & ~(termios.ECHO | termios.ECHONL)
+    configured = False
+    try:
+        terminal_call(source, 'wyłączenie echa', termios.tcsetattr,
+                      fd, termios.TCSANOW, quiet, failure=TerminalUnavailable)
+        configured = True
+        actual = terminal_call(source, 'weryfikacja echa', termios.tcgetattr, fd,
+                               failure=TerminalUnavailable)
+        if actual[3] & (termios.ECHO | termios.ECHONL) or not actual[3] & termios.ICANON:
+            raise TerminalUnavailable(f'{source}: terminal nie potwierdził ukrytego trybu liniowego.')
+        terminal_call(source, 'odrzucenie wejścia sprzed monitu', termios.tcflush, fd,
+                      termios.TCIFLUSH, failure=TerminalUnavailable)
+        if prompt is None:
+            return source
+        print(prompt, end='', file=sys.stderr, flush=True)
+        data = terminal_call(source, 'odczyt ukrytego pola', os.read, fd, 4096)
+    finally:
+        # Protect restoration against repeated signals and foreground changes.
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, PROMPT_SIGNALS)
+        try:
+            # Even a failed ioctl may have applied part of the requested mode.
+            # A descriptor that refused any change can be discarded safely.
+            try:
+                unchanged = not configured and termios.tcgetattr(fd) == saved
+            except (OSError, termios.error):
+                unchanged = False
+            if not unchanged:
+                try:
+                    terminal_call(source, 'wyczyszczenie wejścia', termios.tcflush, fd, termios.TCIFLUSH)
+                finally:
+                    terminal_call(source, 'przywrócenie ustawień terminala', termios.tcsetattr,
+                                  fd, termios.TCSANOW, saved)
+                    if terminal_call(source, 'weryfikacja przywrócenia ustawień',
+                                     termios.tcgetattr, fd) != saved:
+                        raise Stop(f'{source}: terminal nie potwierdził przywrócenia ustawień.')
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+    print(file=sys.stderr, flush=True)
+    if not data.endswith(b'\n') or len(data) >= 4096:
+        raise Stop('Ukryte pole przerwane albo przekroczono limit terminala.')
+    try:
+        return data[:-1].decode('utf-8')
+    except UnicodeDecodeError:
+        raise Stop('Ukryte pole zawiera niepoprawne dane UTF-8.') from None
+
+
+PROMPT_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT,
+                  signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU)
+
+
+def read_secret(prompt):
+    def interrupted(signum, _frame):
+        raise Stop(f'Przerwano odczyt ukrytego pola ({signal.Signals(signum).name}).')
+
+    previous = {}
+    try:
+        for signum in PROMPT_SIGNALS:
+            previous[signum] = signal.signal(signum, interrupted)
+        try:
+            return read_secret_on_terminal(0, 'stdin', prompt)
+        except TerminalUnavailable as error:
+            first_error = str(error)
+        try:
+            tty = terminal_call('/dev/tty', 'otwarcie terminala sterującego',
+                                os.open, '/dev/tty', os.O_RDWR | os.O_NOCTTY,
+                                failure=TerminalUnavailable)
+            try:
+                selected = read_secret_on_terminal(tty, '/dev/tty', prompt)
+                if prompt is None:
+                    print(first_error, file=sys.stderr)
+                return selected
+            finally:
+                os.close(tty)
+        except TerminalUnavailable as error:
+            raise Stop(f'Brak bezpiecznego wejścia. {first_error} {error}') from None
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 def read(*args):
@@ -369,13 +481,21 @@ def remove_and_confirm(api, volume, native, zfs, identifier):
 
 def main():
     parser = argparse.ArgumentParser(description='Kontrola i opcjonalne usunięcie wyłącznie migawki PCC snapshot47.')
-    parser.add_argument('--qnap-id', required=True, help='ID z zapisu CREATED w logu tej kopii')
-    parser.add_argument('--zfs-guid', required=True, help='GUID migawki snapshot47 z odczytu ZFS')
+    parser.add_argument('--qnap-id', help='ID z zapisu CREATED w logu tej kopii')
+    parser.add_argument('--zfs-guid', help='GUID migawki snapshot47 z odczytu ZFS')
     parser.add_argument('--delete-pcc', action='store_true', help='Wyślij jedno zlecenie po potwierdzeniu na terminalu')
+    parser.add_argument('--check-terminal', action='store_true', help='Sprawdź echo i przywrócenie ustawień bez odczytu hasła i bez połączenia z API')
     args = parser.parse_args()
+    if args.check_terminal:
+        if args.qnap_id is not None or args.zfs_guid is not None or args.delete_pcc:
+            parser.error('--check-terminal działa samodzielnie')
+        source = read_secret(None)
+        print(f'{source}: echo wyłączone i zweryfikowane. Przywrócono ustawienia terminala.')
+        return
+    if args.qnap_id is None or args.zfs_guid is None:
+        parser.error('Wymagane są --qnap-id i --zfs-guid')
     if not re.fullmatch(r'[1-9][0-9]{0,19}', args.qnap_id) or not re.fullmatch(r'[1-9][0-9]{0,19}', args.zfs_guid):
         parser.error('Identyfikatory muszą być dodatnimi liczbami dziesiętnymi')
-    warnings.simplefilter('error', getpass.GetPassWarning)
     if os.geteuid() != 0 or not all(os.isatty(fd) for fd in (0, 1)):
         raise Stop('Wymagany jest interaktywny terminal SSH i odczyt w kontekście sudo')
     volume = volume_id()
@@ -384,8 +504,8 @@ def main():
     submitted = False
     try:
         api.login(input('Nazwa administratora QNAP: ').strip(),
-                  getpass.getpass('Hasło QNAP: '),
-                  security_code_provider=lambda: getpass.getpass('Kod TOTP: '))
+                  read_secret('Hasło QNAP: '),
+                  security_code_provider=lambda: read_secret('Kod TOTP: '))
         native, zfs = inspect(api, volume, args.qnap_id, args.zfs_guid)
         print(f'QNAP volumeID={volume}, snapshotID={args.qnap_id}, nazwa={NATIVE_NAME}')
         print(f'ZFS={TARGET}, GUID={args.zfs_guid}')
@@ -413,5 +533,5 @@ if __name__ == '__main__':
         raise SystemExit(str(error)) from None
     except QnapApiError as error:
         raise SystemExit(str(error)) from None
-    except (KeyboardInterrupt, EOFError, OSError, ValueError, getpass.GetPassWarning, subprocess.SubprocessError):
+    except (KeyboardInterrupt, EOFError, OSError, ValueError, subprocess.SubprocessError):
         raise SystemExit('Przerwano procedurę lub odczyt danych. Sprawdź inwentarze przed dalszymi krokami.') from None
