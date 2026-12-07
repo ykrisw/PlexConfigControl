@@ -8,7 +8,7 @@ PlexConfigControl backs up and restores Plex Media Server configuration on TrueN
 
 ## QNAP QuTS hero — x86-64 (64-bit)
 
-The QNAP 1.6.5 qualification package is named [PlexConfigControl_1.6.5QuTShero](QNAP/README.md). The installer file is `PlexConfigControl_1.6.5QuTShero.qpkg`.
+The QNAP 1.6.6 qualification package is named [PlexConfigControl 1.6.6 QuTShero](QNAP/README.md). The installer file is `PlexConfigControl 1.6.6 QuTShero.qpkg`.
 
 [**Download PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg**](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg)
 

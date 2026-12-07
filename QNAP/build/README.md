@@ -1,6 +1,6 @@
-# PlexConfigControl_1.6.5QuTShero
+# PlexConfigControl 1.6.6 QuTShero
 
-The qualification workflow builds `PlexConfigControl_1.6.5QuTShero.qpkg` (version 1.6.5) for **QNAP QuTS hero with ZFS snapshot APIs on x86_64**. The TrueNAS SCALE desktop installer is a separate product artifact.
+The qualification workflow builds `PlexConfigControl 1.6.6 QuTShero.qpkg` (version 1.6.6) for **QNAP QuTS hero with ZFS snapshot APIs on x86_64**. The TrueNAS SCALE desktop installer is a separate product artifact.
 
 ## Build inputs preserved in Git
 

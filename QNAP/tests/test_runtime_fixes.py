@@ -328,12 +328,34 @@ class Session(unittest.TestCase):
             self.assertIsNone(service.api);self.assertIsNone(service.user)
             self.assertFalse((service.owner/'qnap-session.json').exists())
 
+class SidWitness(unittest.TestCase):
+    def test_requires_valid_before_and_explicit_rejection_after(self):
+        from plexconfigcontrol.qnap_api import QnapApiError
+        from verify_sid_after_remove import verify
+        for case in ('expired','still-valid','network-error','package-still-present'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                package=Path(folder)/'PCC';package.mkdir()
+                api=Mock()
+                events=[]
+                def report(message, **options):
+                    events.append(message)
+                def remove(prompt):
+                    if case!='package-still-present':package.rmdir()
+                error={'expired':'QNAP_SESSION_EXPIRED','network-error':'QNAP_LOCAL_API_UNAVAILABLE'}.get(case)
+                api.snapshot_count.side_effect=[0,QnapApiError(error) if error else 0]
+                if case=='network-error':
+                    with self.assertRaises(QnapApiError):verify(api,QnapApiError,4,package,wait=remove,show=report)
+                else:
+                    self.assertEqual(verify(api,QnapApiError,4,package,wait=remove,show=report),0 if case=='expired' else 1)
+                self.assertEqual(api.snapshot_count.call_count,1 if case=='package-still-present' else 2)
+                self.assertEqual(sum(message.startswith('AFTER') for message in events),case=='expired')
+
 class AuditScript(unittest.TestCase):
     def test_absent_registered_removed_and_unreadable_registry(self):
         script=Path(__file__).with_name('audit_qnap_state.sh').read_text()
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
-            for name in ('share/Install/.qpkg/PlexMediaServer/Library','share/Archives','bin','etc/config','proc'):
+            for name in ('share/Install/.qpkg/PlexMediaServer/Library','share/Archives','bin','etc/config','proc/110','proc/111'):
                 (root/name).mkdir(parents=True)
             for name,body in {
                 'id':'echo 0',
@@ -351,6 +373,11 @@ class AuditScript(unittest.TestCase):
             audit=root/'audit.sh';audit.write_text(script)
             registry=root/'etc/config/qpkg.conf'
             (root/'share/Archives/.unfinished-without-extension').touch()
+            (root/'proc/110/status').write_text('PPid: 1\n')
+            (root/'proc/111/status').write_text('PPid: 110\n')
+            (root/'proc/110/cmdline').write_bytes(
+                os.fsencode(root/'share/Install/.qpkg/PCC/launcher.py')+b'\0secret-must-not-appear\0')
+            (root/'proc/111/cmdline').write_bytes(b'/bin/sh\0secret-must-not-appear\0')
             env={**os.environ,'PATH':str(root/'bin')+':'+os.environ['PATH']}
             for installed in (False,True,False):
                 registry.write_text('[Other]\n' + ('[PCC]\nVersion = 1.6.5\nWebUI = secret-must-not-appear\n' if installed else ''))
@@ -359,6 +386,9 @@ class AuditScript(unittest.TestCase):
                 self.assertEqual(result.returncode,0,result.stderr+result.stdout)
                 self.assertIn('PCC section '+('present' if installed else 'absent'),result.stdout)
                 self.assertIn('.unfinished-without-extension',result.stdout)
+                self.assertIn('110 PCC',result.stdout)
+                self.assertIn('111 PCC descendant',result.stdout)
+                self.assertIn(':8443',result.stdout)
                 self.assertNotIn('secret-must-not-appear',result.stdout)
             registry.unlink()
             result=subprocess.run(['sh',str(audit),'zpool1/zfs530',str(root/'share/Install/.qpkg/PlexMediaServer'),

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import zipfile
 
-PRODUCT = "PlexConfigControl_1.6.5QuTShero"
+PRODUCT = "PlexConfigControl 1.6.6 QuTShero"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_SHA256 = "6d71dd5161101fcc8dba84c9ec6181ffa50ac2ff9e66678c18653d48a233b0e9"
 FRONTEND = ("panel-app.mjs", "panel-app.css", "panel-layout.css",
@@ -236,8 +236,8 @@ html, body { margin: 0; min-height: 100%; }
     for file in static.glob("*.mjs"):
         subprocess.run(["node", "--check", str(file)], check=True)
     versions = {
-        destination / "plexconfigcontrol/__init__.py": "1.6.5",
-        static / "settings-view.mjs": "1.6.5",
+        destination / "plexconfigcontrol/__init__.py": "1.6.6",
+        static / "settings-view.mjs": "1.6.6",
     }
     for file, version in versions.items():
         text = file.read_text()
