@@ -36,6 +36,7 @@ class Fixture(mobile.MobileFixture):
         super().__init__('backup', language, theme)
         self.signed_in = False
         self.reject = False
+        self.review = False
 
     def route(self, route):
         path = urlsplit(route.request.url).path
@@ -47,7 +48,8 @@ class Fixture(mobile.MobileFixture):
             value.update(qnap_authenticated=self.signed_in,backup_create=False,restore_execute=False)
             route.fulfill(json=value)
         elif path == '/api/qnap/info':
-            route.fulfill(json={'authenticated':self.signed_in,'location':None,'busy':False,'recovery_required':False})
+            route.fulfill(json={'authenticated':self.signed_in,'location':None,'busy':False,
+                                'recovery_required':False,'restore_review':self.review})
         elif path == '/api/qnap/auth':
             if self.reject:
                 route.fulfill(status=409,json={'error':'Fixture NAS sign-in rejected'})
@@ -63,7 +65,16 @@ def sign_in(page, language):
     page.locator('[data-qnap-control][data-auth]').click()
     dialog=page.locator('.pcc-qnap-dialog')
     dialog.locator('[name=username]').fill('fixture-user')
-    dialog.locator('[name=password]').fill('fixture-password-only')
+    password=dialog.locator('[name=password]')
+    expect(password).to_have_attribute('type','password')
+    password.fill('fixture-password-only')
+    totp=dialog.locator('[name=totp]')
+    expect(totp).to_have_attribute('type','text')
+    expect(totp).to_have_attribute('pattern','[0-9]{6}')
+    totp.fill('12345')
+    assert totp.evaluate('(field)=>!field.checkValidity()')
+    totp.fill('123456')
+    expect(totp).to_have_value('123456')
     dialog.locator('[type=submit]').click()
     return dialog
 
@@ -71,6 +82,30 @@ def sign_in(page, language):
 engine=os.environ.get('PCC_TEST_BROWSER','chromium')
 with sync_playwright() as p:
     browser=getattr(p,engine).launch()
+    fixture=Fixture('en','light')
+    fixture.signed_in=fixture.review=True
+    page=browser.new_page()
+    page.route('**/*',fixture.route)
+    page.goto(execution.ORIGIN)
+    trigger=page.locator('[data-restore-accept]')
+    dialog=page.locator('.pcc-qnap-dialog')
+    trigger.click()
+    expect(dialog.get_by_role('heading')).to_have_text('Confirm Restore review')
+    expect(dialog.locator('[type=submit]')).to_have_text('Confirm')
+    expect(dialog.locator('[data-cancel]')).to_have_text('Cancel')
+    dialog.locator('[data-cancel]').click()
+    # The panel sets this synchronously on changing the application's language.
+    # Reopen in the same task, without relying on a later status poll.
+    trigger.evaluate("(el) => { document.documentElement.lang = 'pl'; el.click(); }")
+    expect(dialog.get_by_role('heading')).to_have_text('Potwierdź sprawdzenie przywróconej konfiguracji')
+    expect(dialog.locator('[type=submit]')).to_have_text('Potwierdź')
+    expect(dialog.locator('[data-cancel]')).to_have_text('Anuluj')
+    assert dialog.evaluate("(element) => ['borderTopLeftRadius','borderBottomRightRadius'].every(key => getComputedStyle(element)[key] === '0px')")
+    dialog.locator('[data-cancel]').click()
+    page.locator('[data-restore-rollback]').click()
+    expect(dialog.locator('[type=submit]')).to_have_text('Potwierdź')
+    expect(dialog.locator('[data-cancel]')).to_have_text('Anuluj')
+    page.close()
     for language in ('en','pl'):
         for theme in ('light','dark'):
             fixture=Fixture(language,theme)
