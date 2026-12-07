@@ -1,6 +1,7 @@
 """Read-only witness for an owner-authorized App Center removal.
 
-Run using QNAP's system Python with -I -B -S. No code is loaded from PCC.
+Run using QNAP's system Python with -I -B -S and both core limits set to zero.
+No code is loaded from PCC.
 No credentials are accepted as input, printed, or written.
 """
 from contextlib import ExitStack
@@ -11,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import select
 import ssl
 import stat
@@ -28,6 +28,16 @@ CERTIFICATE = '/etc/stunnel/stunnel.pem'
 
 class SidRejected(RuntimeError):
     pass
+
+
+def require_core_disabled():
+    with open('/proc/self/limits', encoding='ascii') as limits:
+        for line in limits:
+            if line.startswith('Max core file size'):
+                if line[len('Max core file size'):].split()[:2] == ['0', '0']:
+                    return
+                break
+    raise PermissionError('Disable core dumps with ulimit -c 0 before starting the witness.')
 
 
 def read_sid(package):
@@ -146,7 +156,7 @@ def main():
     if (len(sys.argv) != 3 or os.geteuid() != 0 or not sys.stdin.isatty()
             or not sys.flags.isolated or not sys.flags.no_site or not sys.flags.dont_write_bytecode):
         raise ValueError
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    require_core_disabled()
     root = Path(sys.argv[1])
     volume = sys.argv[2]
     if (root.parts[:2] != ('/', 'share') or root.parts[-2:] != ('.qpkg', 'PCC')

@@ -329,6 +329,19 @@ class Session(unittest.TestCase):
             self.assertFalse((service.owner/'qnap-session.json').exists())
 
 class SidWitness(unittest.TestCase):
+    def test_requires_zero_soft_and_hard_core_limits(self):
+        from unittest.mock import mock_open
+        from verify_sid_after_remove import require_core_disabled
+
+        for limits in ('0 0', '0 unlimited', '4096 4096', ''):
+            with self.subTest(limits=limits):
+                line=f'Max core file size        {limits}                 bytes\n' if limits else ''
+                with patch('builtins.open',mock_open(read_data=line)):
+                    if limits=='0 0':
+                        require_core_disabled()
+                    else:
+                        with self.assertRaises(PermissionError):require_core_disabled()
+
     def test_accepts_non_root_package_but_requires_private_root_state(self):
         from types import SimpleNamespace
         from verify_sid_after_remove import read_sid
