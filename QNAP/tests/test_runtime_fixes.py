@@ -329,6 +329,69 @@ class Session(unittest.TestCase):
             self.assertFalse((service.owner/'qnap-session.json').exists())
 
 class SidWitness(unittest.TestCase):
+    def test_accepts_non_root_package_but_requires_private_root_state(self):
+        from types import SimpleNamespace
+        from verify_sid_after_remove import read_sid
+
+        with tempfile.TemporaryDirectory() as folder:
+            package=Path(folder)/'.qpkg/PCC'
+            owner=package/'var/owner'
+            owner.mkdir(parents=True)
+            owner.chmod(0o700)
+            record=owner/'qnap-session.json'
+            record.write_text(json.dumps({'username':'fixture-user','sid':'fixture-sid'}))
+            record.chmod(0o600)
+            actual_fstat=os.fstat
+            owners={path.stat().st_ino:0 for path in (package/'var',owner,record)}
+            owners[package.stat().st_ino]=1001
+
+            def fstat(fd):
+                info=actual_fstat(fd)
+                return SimpleNamespace(st_uid=owners.get(info.st_ino,info.st_uid),
+                                       st_mode=info.st_mode, st_nlink=info.st_nlink, st_size=info.st_size)
+
+            with patch('verify_sid_after_remove.os.fstat',side_effect=fstat):
+                self.assertEqual(read_sid(package),'fixture-sid')
+                for path in (package/'var',owner,record):
+                    inode=path.stat().st_ino
+                    owners[inode]=1001
+                    try:
+                        with self.assertRaises(PermissionError):read_sid(package)
+                    finally:
+                        owners[inode]=0
+                record.chmod(0o640)
+                with self.assertRaises(PermissionError):read_sid(package)
+                target=owner/'real-record'
+                record.rename(target)
+                record.symlink_to(target)
+                with self.assertRaises(OSError):read_sid(package)
+
+    def test_sends_read_only_request_only_after_certificate_pin_matches(self):
+        from hashlib import sha256
+        from verify_sid_after_remove import SidRejected, SnapshotCounter
+
+        counter=SnapshotCounter.__new__(SnapshotCounter)
+        counter.sid='fixture-sid'
+        counter.context=Mock()
+        counter.pin=sha256(b'expected certificate').digest()
+        connection=Mock()
+        connection.getresponse.return_value.status=200
+        with patch('verify_sid_after_remove.http.client.HTTPSConnection',return_value=connection) as tcp:
+            connection.sock.getpeercert.return_value=b'different certificate'
+            with self.assertRaises(ValueError):counter.snapshot_count(4)
+            connection.request.assert_not_called()
+            connection.sock.getpeercert.return_value=b'expected certificate'
+            connection.getresponse.return_value.read.return_value=(
+                b'<r><authPassed>1</authPassed><result>0</result><volumeID>4</volumeID><snapshot_count>0</snapshot_count></r>')
+            counter.snapshot_count(4)
+            tcp.assert_called_with('127.0.0.1',443,timeout=15,context=counter.context)
+            method,path=connection.request.call_args.args
+            self.assertEqual(method,'GET')
+            self.assertTrue(path.startswith('/cgi-bin/disk/snapshot.cgi?'))
+            self.assertIn('snapshot_count=1',path)
+            connection.getresponse.return_value.read.return_value=b'<r><authPassed>0</authPassed></r>'
+            with self.assertRaises(SidRejected):counter.snapshot_count(4)
+
     def test_requires_valid_before_and_explicit_rejection_after(self):
         from plexconfigcontrol.qnap_api import QnapApiError
         from verify_sid_after_remove import verify
