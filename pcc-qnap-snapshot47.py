@@ -333,6 +333,9 @@ def inspect(api, volume, expected_id, expected_guid):
     properties = dict(line.split('\t') for line in read(
         '/sbin/zfs', 'get', '-H', '-p', '-o', 'property,value',
         'guid,userrefs,clones,defer_destroy', TARGET).splitlines())
+    # QuTS hero can return a blank value where OpenZFS returns '-'.
+    if properties.get('clones') == '':
+        properties['clones'] = '-'
     if properties != {'guid': expected_guid, 'userrefs': '0', 'clones': '-', 'defer_destroy': 'off'}:
         raise Stop('Zmieniły się właściwości migawki albo ma ona klony, blokady lub oczekujące usunięcie')
     return native, zfs
