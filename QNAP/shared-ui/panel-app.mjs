@@ -96,12 +96,12 @@ export function mountPanelApp(root) {
           if (failure.status !== 401) throw failure;
           const code = failure.body?.session_check;
           const reason = {
-            COOKIE_MISSING: 'Safari lub inna przeglądarka nie przesłała cookie sesji.',
+            COOKIE_MISSING: 'Przeglądarka nie przesłała ciasteczka sesji. Sprawdź, czy w ustawieniach przeglądarki nie masz włączonej opcji blokowania wszystkich ciasteczek.',
             COOKIE_REJECTED: 'Panel odrzucił otrzymane cookie sesji.',
           };
           throw Error(root.ownerDocument.documentElement.lang === 'pl'
             ? (reason[code] || 'Nie udało się ustanowić bezpiecznej sesji PCC.')
-            : ({COOKIE_MISSING:'The browser did not send the session cookie.',
+            : ({COOKIE_MISSING:'The browser did not send the session cookie. Check whether your browser is set to block all cookies.',
                 COOKIE_REJECTED:'The panel rejected the received session cookie.'}[code] ||
                'The secure PCC session could not be established.'));
         }
