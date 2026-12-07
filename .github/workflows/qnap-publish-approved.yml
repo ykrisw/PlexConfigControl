@@ -1,0 +1,33 @@
+name: Upload approved QNAP 1.6.6 bytes to release draft
+on:
+  push:
+    branches: [release/qnap-1.6.6-upload]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 47841920245
+          name: PlexConfigControl 1.6.6 QuTShero
+          github-token: ${{ github.token }}
+          path: approved
+      - name: Verify exact approved bytes and stage release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: approved
+        run: |
+          set -eu
+          pkg='PlexConfigControl 1.6.6 QuTShero.qpkg'
+          sha='f6c8c9b7a684ce32c007f6f9f602dc7021782492ee667f8a8677321a8855c518'
+          commit='914d4cc1f38833e0d993a2d2871c9af01053ae1f'
+          test "$(gh api "repos/$GH_REPO/actions/artifacts/16068817701" --jq .workflow_run.head_sha)" = "$commit"
+          printf '%s  %s\n' "$sha" "$pkg" | sha256sum --strict -c -
+          sha256sum --strict -c SHA256SUMS_QNAP
+          test "$(gh release view v1.6.6 --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish]|@tsv')" = "$(printf 'true\t%s' "$commit")"
+          gh release upload v1.6.6 "$pkg" SHA256SUMS_QNAP qnap-repository.xml qnap-repository-pl.xml PlexConfigControl_80.png
