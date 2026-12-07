@@ -15,9 +15,9 @@ export function createBackupController(client,render,{schedule=setTimeout,cancel
     (id,signal)=>client.executionStatus(id,signal),()=>emit(),{kind:'BACKUP',...(makeId?{makeId}:{})});
   function executionFree(){return !['QUEUED','RUNNING','RECOVERY_REQUIRED'].includes(operation?.execution?.state)&&!submission.view().blocked;}
   function canCreate(){return available&&!loading&&!busy&&capabilities.backup_create===true&&plex==='RUNNING'&&plan&&executionFree()&&operation&&
-    ['IDLE','SUCCESS','FAILED'].includes(operation.operation?.phase)&&!operation.operation.snapshot_id&&operation.publication?.status==='NONE';}
+    ['IDLE','SUCCESS','FAILED','CANCELLED'].includes(operation.operation?.phase)&&!operation.operation.snapshot_id&&operation.publication?.status==='NONE';}
   function canDelete(){return executionFree()&&available&&capabilities.archive_delete===true&&operation&&
-    ['IDLE','SUCCESS','FAILED'].includes(operation.operation?.phase)&&!operation.operation.snapshot_id&&operation.publication?.status==='NONE';}
+    ['IDLE','SUCCESS','FAILED','CANCELLED'].includes(operation.operation?.phase)&&!operation.operation.snapshot_id&&operation.publication?.status==='NONE';}
   function emit(){if(!disposed)render({entries:entries.map(row=>({...row})),selected:[...selected],available,loading,busy,plex,error,notice,
     operation:operation?structuredClone(operation):null,submission:submission.view(),manualCheck,canCreate:Boolean(canCreate()),creationEnabled:capabilities.backup_create===true,overwriteEnabled:capabilities.backup_overwrite===true,canDelete:Boolean(canDelete()),deletionEnabled:capabilities.archive_delete===true,plan:plan?structuredClone(plan):null});}
   function refresh(fresh=false){

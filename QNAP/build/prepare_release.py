@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the verified QNAP source export with the shared 1.6.4 frontend."""
+"""Prepare the verified QNAP source export with the shared preview frontend."""
 from pathlib import Path, PurePosixPath
 import hashlib
 import json
@@ -9,6 +9,7 @@ import subprocess
 import sys
 import zipfile
 
+PRODUCT = "PlexConfigControl 1.6.6 QuTShero"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_SHA256 = "6d71dd5161101fcc8dba84c9ec6181ffa50ac2ff9e66678c18653d48a233b0e9"
 FRONTEND = ("panel-app.mjs", "panel-app.css", "panel-layout.css",
@@ -45,6 +46,54 @@ def fix_login_notice(destination):
             "try{await request('/api/qnap/auth',data);}finally{data.password='';data.totp='';}",
             "try{await request('/api/qnap/auth',data);document.dispatchEvent(new Event('pcc-qnap-auth-changed'));}finally{data.password='';data.totp='';}")
 
+def patch_operation_ui(static):
+    def replace(name, old, new):
+        path = static / name
+        text = path.read_text()
+        if old not in text:
+            raise ValueError('Missing baseline expression in ' + name)
+        path.write_text(text.replace(old, new))
+
+    replace('operation-outcome.mjs', "'BACKUP_FAILED',", "'BACKUP_FAILED','BACKUP_CANCELLED','ROLLBACK_COMPLETED','ROLLBACK_FAILED',")
+    replace('operation-outcome.mjs', "'SUCCEEDED','FAILED','RECOVERY_REQUIRED'", "'SUCCEEDED','FAILED','CANCELLED','RECOVERY_REQUIRED'")
+    replace('operation-outcome.mjs', "['FAILED','SUCCESS']", "['FAILED','SUCCESS','CANCELLED']")
+    replace('operation-outcome.mjs', "  if(operation.phase==='FAILED'&&outcome.code==='BACKUP_RECONCILED')",
+            """  if(operation.phase==='CANCELLED'&&outcome.code==='BACKUP_CANCELLED')
+    return tx('Backup cancelled. No new archive was saved.', 'Tworzenie kopii zapasowej anulowano. Nie zapisano nowego archiwum.');
+  if(operation.phase==='FAILED'&&outcome.code==='BACKUP_RECONCILED')""")
+    replace('operation-outcome.mjs', "  if(!executionMatches(snapshot,'RESTORE'))return '';",
+            """  if(outcome?.code==='ROLLBACK_COMPLETED'&&operation.phase==='SUCCESS'&&operation.kind==='RESTORE'&&
+     operation.snapshot_id===null&&snapshot.publication?.status==='NONE')
+    return language==='pl'?'Poprzednia konfiguracja Plex została pomyślnie przywrócona.':'The previous Plex configuration was restored successfully.';
+  if(outcome?.code==='ROLLBACK_FAILED'&&operation.phase==='FAILED'&&operation.kind==='RESTORE')
+    return language==='pl'?'Nie udało się przywrócić poprzedniej konfiguracji Plex.':'The previous Plex configuration could not be restored.';
+  if(!executionMatches(snapshot,'RESTORE'))return '';""")
+    replace('submission-controller.mjs', "'SUCCEEDED','FAILED'", "'SUCCEEDED','FAILED','CANCELLED'")
+    replace('submission-controller.mjs', "    FAILED:tx(", "    CANCELLED:tx('Operation cancelled.','Anulowano operację.'),\n    FAILED:tx(")
+    replace('history-controller.mjs', "if (filter === 'BACKUP')", "if (filter === 'RESTORE') return ['RESTORE','ROLLBACK'].includes(row.kind);\n  if (filter === 'BACKUP')")
+    replace('history-controller.mjs', "entries.filter(x => x.kind === 'RESTORE').length", "entries.filter(row => matchesFilter(row, 'RESTORE')).length")
+    replace('history-controller.mjs', "        failed: entries.filter", "        cancelled: entries.filter(x => x.status === 'CANCELLED').length,\n        failed: entries.filter")
+    replace('history-view.mjs', '<span data-total-label></span><b data-total>0</b>',
+            '<span data-cancelled-label></span><b data-cancelled>0</b>')
+    replace('history-view.mjs', "'[data-total-label]':tx('Total','Wszystkie')", "'[data-cancelled-label]':tx('Cancelled','Anulowane')")
+    replace('history-view.mjs', "find('[data-total]').textContent = value.counts.all", "find('[data-cancelled]').textContent = value.counts.cancelled")
+    replace('history-view.mjs', "    RESTORE:tx(", "    ROLLBACK:tx('Restore previous configuration','Powrót do poprzedniej konfiguracji'),\n    RESTORE:tx(")
+    replace('history-view.mjs', "FAILED:tx('FAILED','BŁĄD')", "CANCELLED:tx('CANCELLED','ANULOWANO'),FAILED:tx('ERROR','BŁĄD')")
+    replace('panel-client.mjs', "      const response = await this.fetcher(path, {", """      let response;
+      try { response = await this.fetcher(path, {""")
+    replace('panel-client.mjs', """      });
+      this.assertCurrent(epoch);""", """      }); } catch (error) {
+        if (error.name==='AbortError' && signal?.aborted) throw error;
+        throw new ApiError(0,{error:globalThis.document?.documentElement.lang==='pl'
+          ? 'Utracono połączenie z serwerem PCC.' : 'Connection to the PCC server was lost.'});
+      }
+      this.assertCurrent(epoch);""")
+    replace('panel-client.mjs', '        const result = await response.json();',
+            '''        const result = await response.json();
+        if(path==='/api/session'&&response.status===401)
+          result.session_check=response.headers.get('X-PCC-Session-Check');''')
+
+
 def prepare(destination):
     destination = Path(destination).absolute()
     if destination.exists():
@@ -66,7 +115,7 @@ def prepare(destination):
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(archive.read(member))
-    for relative in ('plexconfigcontrol/qnap_api.py','plexconfigcontrol/qnap_restore.py','plexconfigcontrol/qnap_service.py','plexconfigcontrol/qnap_web.py','plexconfigcontrol/qnap_eventlog.py','plexconfigcontrol/qnap_session.py','qpkg/launcher.py'):
+    for relative in ('plexconfigcontrol/qnap_api.py','plexconfigcontrol/qnap_restore.py','plexconfigcontrol/qnap_service.py','plexconfigcontrol/qnap_web.py','plexconfigcontrol/qnap_eventlog.py','plexconfigcontrol/qnap_session.py','plexconfigcontrol/qnap_worker.py','qpkg/launcher.py'):
         target=destination / ('deploy/qnap/'+relative if relative.startswith('qpkg/') else relative)
         shutil.copy2(ROOT/'runtime'/relative,target)
     control=destination/'deploy/qnap/qpkg'
@@ -76,6 +125,11 @@ def prepare(destination):
     block="    if ! /usr/local/bin/python3 - <<'PCC_ORPHAN_PY'\n"+orphan+"\nPCC_ORPHAN_PY\n    then\n        err_log \"PCC process cleanup failed; no unverified kill was sent.\"\n        return 1\n    fi"
     assert routines.count('    # PCC_ORPHAN_CLEANUP')==1
     (control/'package_routines').write_text(routines.replace('    # PCC_ORPHAN_CLEANUP',block))
+    service = control / 'PCC.sh'
+    code = service.read_text()
+    old = ' stop|remove) "$PYTHON" -I -S "$LAUNCHER" --stop ;;'
+    assert code.count(old) == 1
+    service.write_text(code.replace(old, ' stop|remove) exec "$PYTHON" -I -S "$LAUNCHER" "--$1" ;;'))
     static = destination / "plexconfigcontrol/static"
     for name in FRONTEND:
         shutil.copy2(ROOT / "shared-ui" / name, static / name)
@@ -86,25 +140,104 @@ def prepare(destination):
     web.write_text(code.replace(anchor, anchor+"\n                '/assets/archive-refresh.mjs':'archive-refresh.mjs',\n                '/assets/archive-labels.mjs':'archive-labels.mjs',"))
     # Retain QNAP's runtime integration and the approved QNAP-only button gaps.
     tools = static / "qnap-tools.mjs"
-    text = tools.read_text()
+    text = tools.read_text().replace('Potwierdź sprawdzenie Restore', 'Potwierdź sprawdzenie przywróconej konfiguracji')
+    text = text.replace("    const response=await fetch(path,", "    let response; try { response=await fetch(path,")
+    text = text.replace("    const result=await response.json();", """    } catch (failure) {
+      if (failure.name==='AbortError') throw failure;
+      throw Error(tx('Connection to the PCC server was lost.','Utracono połączenie z serwerem PCC.'));
+    }
+    const result=await response.json();""")
+    text = text.replace("error.textContent=info.error||'';", """const results={
+      BACKUP_CANCELLED:tx('Backup cancelled. No new archive was saved.','Tworzenie kopii zapasowej anulowano. Nie zapisano nowego archiwum.'),
+      ROLLBACK_COMPLETED:tx('The previous Plex configuration was restored successfully.','Poprzednia konfiguracja Plex została pomyślnie przywrócona.'),
+      ROLLBACK_FAILED:tx('The previous Plex configuration could not be restored.','Nie udało się przywrócić poprzedniej konfiguracji Plex.'),
+    };
+    error.textContent=info.recovery_required
+      ? tx('Recovery is required. Review the operation and its log.','Wymagane jest odzyskiwanie. Sprawdź operację i jej dziennik.')
+      : (results[info.last_result]||(info.error?tx('The operation failed. Review its log.','Operacja nie powiodła się. Sprawdź jej dziennik.'):''));
+    """)
     text = text.replace("info?.username||'ykrisw'", "info?.username||''")
-    tools.write_text(text)
+    text = text.replace("let language='en',csrf=null", "let csrf=null")
+    text = text.replace("language==='pl'?", "document.documentElement.lang==='pl'?")
+    text = text.replace("    const prefs=await request('/api/settings');language=prefs.language;\n", "")
+    text = text.replace("attributeFilter:['data-theme']});",
+                        "attributeFilter:['data-theme']});\n"
+                        "new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});")
+    text = text.replace("function form(title,fields){", "function form(title,fields,confirmation=false){")
+    text = text.replace("tx('Save','Zapisz');",
+                        "confirmation?tx('Confirm','Potwierdź'):tx('Save','Zapisz');")
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if any(value in line for value in ("const f=form(tx('Recover the recorded operation'",
+                                           "const f=form(tx('Return to previous configuration'",
+                                           "const f=form(tx('Confirm Restore review'")):
+            last = index if line.endswith("`);\n") else index + 1
+            assert lines[last].endswith("`);\n")
+            lines[last] = lines[last][:-3] + ",true);\n"
+    text = ''.join(lines)
+    totp = 'name="totp" type="password" inputmode="numeric"'
+    if text.count(totp) != 1:
+        raise ValueError("Unexpected QNAP TOTP input")
+    tools.write_text(text.replace(totp, 'name="totp" type="text" inputmode="numeric"'))
     fix_login_notice(destination)
+    patch_operation_ui(static)
+    backup = destination / 'plexconfigcontrol/backup_archive.py'
+    code = backup.read_text()
+    code = code.replace('all_xattrs=False, preserve_symlinks=False):',
+                        'all_xattrs=False, preserve_symlinks=False, cancel=lambda: None):', 1)
+    old = 'validation=validate_archive(output, expected_symlinks=archive_links) if preserve_symlinks else validate_archive(output)'
+    assert code.count(old) == 1
+    backup.write_text(code.replace(old, """options = {'expected_symlinks': archive_links} if preserve_symlinks else {}
+        validation=validate_archive(output, progress_callback=lambda stage, done: cancel(), **options)"""))
+    capture = destination / 'plexconfigcontrol/qnap_archive_capture.py'
+    code = capture.read_text()
+    assert code.count('preserve_symlinks=False):') == code.count('tar_runner=run_tar,') == 1
+    capture.write_text(code.replace('preserve_symlinks=False):', 'preserve_symlinks=False, cancel=lambda: None):')
+                       .replace('tar_runner=run_tar,', 'tar_runner=run_tar, cancel=cancel,'))
     css = (static / "qnap-tools.css").read_text()
     assert "row-gap:34px" in css and "row-gap:12px" in css
+    (static / "qnap-tools.css").write_text(css + """
+html, body { margin: 0; min-height: 100%; }
+.pcc-shell :is(button, input[type=password], input[type=text]),
+.pcc-qnap-dialog :is(button, input) {
+  -webkit-appearance: none;
+  appearance: none;
+}
+""")
+    import re
+    for name in ('panel-app.css', 'panel-layout.css', 'approved-appearance.css',
+                 'qnap-tools.css', 'restore-view.css'):
+        path = static / name
+        # Leave intentional circles expressed in percentages alone.
+        path.write_text(re.sub(r'border-radius:\s*(?:[1-9]\d*(?:\.\d+)?px|0)(?:\s+(?:[1-9]\d*(?:\.\d+)?px|0))*\s*(?=[;}])',
+                               'border-radius:0', path.read_text()))
     login = (static / "panel-app.mjs").read_text()
     assert "const existing=root.querySelector('.pcc-login')" in login
     assert "input.readOnly=true" in login
     assert "const password = input.value; input.value = ''" not in login
     assert "any-pointer:coarse" in (static / "panel-layout.css").read_text()
     assert 'data-restore-progress-heading' in (static / "restore-view.mjs").read_text()
+    for name in ('index.html','panel-shell.mjs','panel-app.mjs','settings-view.mjs'):
+        path=static/name
+        text=path.read_text()
+        if name=='settings-view.mjs':
+            text=text.replace('>PlexConfigControl</span>', '>'+PRODUCT+'</span>')
+            text=text.replace('PlexConfigControl is designed for installation as a TrueNAS SCALE App, with application settings stored in an iXVolume.',
+                              PRODUCT+' runs in QNAP App Center and stores its settings in the package directory.')
+            text=text.replace('PlexConfigControl jest przeznaczony do instalacji jako aplikacja TrueNAS SCALE. Ustawienia programu są przechowywane w iXVolume.',
+                              PRODUCT+' działa w QNAP App Center i przechowuje ustawienia w katalogu pakietu.')
+        else:
+            text=text.replace('PlexConfigControl',PRODUCT)
+        path.write_text(text)
+    setup=control/'setup.html'
+    setup.write_text(setup.read_text().replace('PlexConfigControl',PRODUCT))
     for file in destination.rglob("*.py"):
         compile(file.read_text(), str(file), "exec")
     for file in static.glob("*.mjs"):
         subprocess.run(["node", "--check", str(file)], check=True)
     versions = {
-        destination / "plexconfigcontrol/__init__.py": "1.6.4",
-        static / "settings-view.mjs": "1.6.4",
+        destination / "plexconfigcontrol/__init__.py": "1.6.6",
+        static / "settings-view.mjs": "1.6.6",
     }
     for file, version in versions.items():
         text = file.read_text()
@@ -127,6 +260,7 @@ def prepare(destination):
     code = code.replace(anchor, anchor+"\n    copytree(ROOT/'deploy/qnap/qpkg/icons',project/'icons')")
     old_scope = "snapshot Backup and journaled subtree Restore enabled; overwrite and archive deletion disabled"
     assert code.count(old_scope) == 1
+    code=code.replace("    info={'file':str(package),", "    package=package.rename(release/"+repr(PRODUCT+".qpkg")+")\n    info={'file':package.name,")
     builder.write_text(code.replace(old_scope,
                                     "snapshot Backup, journaled subtree Restore and archive deletion enabled; overwrite disabled"))
     print("QNAP sources, frontend guards and JavaScript syntax: OK")

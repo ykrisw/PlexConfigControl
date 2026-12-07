@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import zlib
 
@@ -30,6 +31,30 @@ def fixture_supervisor(root,port):
     module.DEFAULT_PORT=port
     # Never call QNAP's global setcfg/getcfg on a test host.
     module.qpkg_setting=lambda field,value:None
+    if os.environ.get('PCC_FIXTURE_ACTIVE_RESTORE') == '1':
+        from plexconfigcontrol import qnap_service
+
+        class ActiveRestoreService(qnap_service.QnapBackupService):
+            def __init__(self, *args):
+                super().__init__(*args)
+                self.current = {
+                    'request_id': 'b'*32, 'kind': 'RESTORE', 'state': 'RUNNING',
+                    'restore': {'workspace_identity': [1, 2]},
+                }
+                self.busy = True
+                self._save()
+
+                def complete():
+                    if self.stopping.wait(20):
+                        with self.mutex:
+                            self.current['state'] = 'SUCCEEDED'
+                            self.current['restore']['retained'] = True
+                            self._save()
+                            self.busy = False
+
+                threading.Thread(target=complete, daemon=True).start()
+
+        qnap_service.QnapBackupService = ActiveRestoreService
     module.supervise()
 
 
@@ -68,9 +93,10 @@ def audit(package,expected,upgrade_from=None):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         runtime_log=outer/'runtime.log'
-        def start():
+        def start(*, active_restore=False):
             stream=runtime_log.open('ab')
-            process=subprocess.Popen([str(root/'python/bin/python3'),'-I','-S',str(Path(__file__).resolve()),'--supervise-fixture',str(root),str(port),'--supervise',str(root/'launcher.py')],stdout=stream,stderr=stream)
+            environment={**os.environ,'PCC_FIXTURE_ACTIVE_RESTORE':'1' if active_restore else '0'}
+            process=subprocess.Popen([str(root/'python/bin/python3'),'-I','-S',str(Path(__file__).resolve()),'--supervise-fixture',str(root),str(port),'--supervise',str(root/'launcher.py')],stdout=stream,stderr=stream,env=environment)
             stream.close();return process
         def stop(process):
             if process.poll() is None:
@@ -174,12 +200,16 @@ def audit(package,expected,upgrade_from=None):
             qdk=(root/'build-sources/qinstall.sh').read_text()
             function=re.search(r'(?ms)^create_uninstall_script\(\)\{.*?^\}',qdk).group()
             for name in ('init','startup','shutdown','icons','bin'):(outer/name).mkdir()
-            service=outer/'init/PCC.sh';service.write_text('#!/bin/sh\nexit 0\n');service.chmod(0o755)
+            import shlex
+            service = outer/'init/PCC.sh'
+            runtime = shlex.quote(str(root/'python/bin/python3'))
+            launcher = shlex.quote(str(root/'launcher.py'))
+            service.write_text(f'#!/bin/sh\ncase "$1" in stop|remove) exec {runtime} -I -S {launcher} "--$1";; *) exit 2;; esac\n')
+            service.chmod(0o755)
             (outer/'startup/QS100PCC').symlink_to(service)
             (outer/'shutdown/QK100PCC').symlink_to(service)
             for name in ('PCC.gif','PCC_80.gif','PCC_gray.gif'):(outer/'icons'/name).write_bytes(b'fixture')
             which=outer/'bin/which';which.write_text('#!/bin/sh\nexit 1\n');which.chmod(0o755)
-            import shlex
             values={'SYS_QPKG_DIR':str(root),'SYS_INIT_DIR':str(outer/'init'),
                     'SYS_STARTUP_DIR':str(outer/'startup'),'SYS_SHUTDOWN_DIR':str(outer/'shutdown'),
                     'SYS_RSS_IMG_DIR':str(outer/'icons'),'QPKG_SERVICE_PROGRAM':'PCC.sh','QPKG_NAME':'PCC',
@@ -195,14 +225,59 @@ def audit(package,expected,upgrade_from=None):
             jobs=root/'var/owner/qnap-jobs';jobs.mkdir(exist_ok=True)
             identifier='a'*32;pointer=root/'var/owner/qnap-current.json';job=jobs/(identifier+'.json')
             pointer.write_text(json.dumps({'request_id':identifier}));pointer.chmod(0o600)
-            job.write_text(json.dumps({'state':'RUNNING'}));job.chmod(0o600)
-            result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True)
-            assert result.returncode!=0 and (root/'launcher.py').exists(),result.stderr
-            assert process.poll() is None and request('/')[0]==200
+            for state in ('RUNNING', 'VALIDATING', 'WAITING_FOR_PLEX_STOP', 'RECOVERY_REQUIRED', 'SUCCESS'):
+                entry = {'state': state}
+                if state == 'SUCCESS':
+                    entry['restore'] = {'workspace_identity': [1, 2]}
+                job.write_text(json.dumps(entry));job.chmod(0o600)
+                result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True)
+                assert result.returncode!=0 and (root/'launcher.py').exists(),result.stderr
+                assert process.poll() is None and request('/')[0]==200
             pointer.unlink();job.unlink()
+            supervisor = root/'var/owner/supervisor.json'
+            original = supervisor.read_bytes()
+            try:
+                # Missing marker while the authentic packaged process holds the lock.
+                supervisor.unlink()
+                result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True)
+                assert result.returncode!=0 and (root/'launcher.py').exists(),result.stderr
+                assert process.poll() is None and request('/')[0]==200
+                # A record bearing another process's PID must not trigger a signal.
+                supervisor.write_text(json.dumps({**json.loads(original), 'pid': os.getpid()}))
+                supervisor.chmod(0o600)
+                result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True)
+                assert result.returncode!=0 and (root/'launcher.py').exists(),result.stderr
+                assert process.poll() is None and request('/')[0]==200
+            finally:
+                supervisor.write_bytes(original)
+                supervisor.chmod(0o600)
+            print('QPKG uninstall refused active/recovery jobs, missing supervisor record and wrong PID: PASS',flush=True)
             untouched=[]
             for name in ('PlexData','Archives'):
                 directory=outer/name;directory.mkdir();keep=directory/'keep';keep.write_text(name);untouched.append(keep)
+            retained=outer/'PlexData'/'retained-configuration'
+            retained.write_text('previous Plex configuration')
+            stop(process)
+            process=start(active_restore=True);ready(process)
+            active_job=jobs/('b'*32+'.json')
+            assert json.loads(active_job.read_text())['state']=='RUNNING'
+            result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True,timeout=30)
+            assert result.returncode!=0 and (root/'launcher.py').exists(),result.stderr
+            process.wait(timeout=10)
+            assert process.returncode==0
+            awaiting= json.loads(active_job.read_text())
+            assert awaiting['state']=='SUCCEEDED' and awaiting['restore']['retained']
+            assert retained.read_text()=='previous Plex configuration'
+            assert all(path.read_text()==path.parent.name for path in untouched)
+            process=start();ready(process)
+            result=subprocess.run(['sh',str(uninstall)],env=environment,capture_output=True,timeout=30)
+            assert result.returncode!=0 and process.poll() is None and request('/')[0]==200,result.stderr
+            assert json.loads(active_job.read_text())==awaiting and root.is_dir()
+            assert retained.read_text()=='previous Plex configuration'
+            print('QDK refused removal during simulated Restore and while awaiting acceptance; recorded state, Plex and archives retained: PASS',flush=True)
+            stop(process)
+            pointer.unlink();active_job.unlink()
+            process=start();ready(process)
             subprocess.run(['sh',str(uninstall)],env=environment,check=True)
             process.wait(timeout=35)
             assert process.returncode==0 and not root.exists()
