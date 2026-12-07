@@ -30,4 +30,12 @@ jobs:
           printf '%s  %s\n' "$sha" "$pkg" | sha256sum --strict -c -
           sha256sum --strict -c SHA256SUMS_QNAP
           test "$(gh release view v1.6.6 --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish]|@tsv')" = "$(printf 'true\t%s' "$commit")"
-          gh release upload v1.6.6 "$pkg" SHA256SUMS_QNAP qnap-repository.xml qnap-repository-pl.xml PlexConfigControl_80.png
+          stored='PlexConfigControl.1.6.6.QuTShero.qpkg'
+          test "$(gh api "repos/$GH_REPO/releases/assets/846118387" --jq .name)" = "$stored"
+          test "$(gh api "repos/$GH_REPO/releases/assets/846118387" --jq .digest)" = "sha256:$sha"
+          printf '%s  %s\n' "$sha" "$stored" > SHA256SUMS_QNAP
+          for feed in qnap-repository.xml qnap-repository-pl.xml; do
+            sed -i 's/PlexConfigControl%201.6.6%20QuTShero.qpkg/PlexConfigControl.1.6.6.QuTShero.qpkg/' "$feed"
+            grep -Fq "/v1.6.6/$stored</location>" "$feed"
+          done
+          gh release upload v1.6.6 SHA256SUMS_QNAP qnap-repository.xml qnap-repository-pl.xml
