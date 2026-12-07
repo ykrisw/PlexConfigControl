@@ -14,28 +14,50 @@ import unittest
 
 SCRIPT = Path(__file__).with_name('pcc-qnap-snapshot47.py')
 CHILD = r'''
-import errno, fcntl, os, runpy, sys, termios
+import builtins, errno, fcntl, os, runpy, sys, termios
 mode = sys.argv[2]
 if mode != 'no-tty':
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+original_import = builtins.__import__
+def no_optional_extensions(name, *args, **kwargs):
+    if name.split('.')[0] in ('termios', 'getpass', 'ctypes'):
+        raise ModuleNotFoundError(name)
+    return original_import(name, *args, **kwargs)
+builtins.__import__ = no_optional_extensions
 script = runpy.run_path(sys.argv[1])
-if mode in ('fallback', 'ignore-echo'):
-    real_set = termios.tcsetattr
-    def set_terminal(fd, when, attrs):
-        if not attrs[3] & termios.ECHO:
-            if mode == 'fallback' and fd == 0:
-                raise termios.error(errno.EINVAL, 'synthetic failure')
-            if mode == 'ignore-echo':
-                return
-        real_set(fd, when, attrs)
-    termios.tcsetattr = set_terminal
+runtime = script['read_secret'].__globals__
+if sys.argv[3]:
+    runtime['STTY_COMMANDS'] = ((sys.argv[3], 'stty'),)
+if mode in ('fallback', 'ignore-echo', 'restore-mismatch'):
+    real_stty = runtime['stty']
+    def test_stty(command, fd, source, stage, *options, **kwargs):
+        if mode == 'fallback' and fd == 0 and options == ('-g',):
+            raise runtime['TerminalUnavailable']('synthetic unreadable stdin')
+        if mode == 'ignore-echo' and '-echo' in options:
+            return real_stty(command, fd, source, stage,
+                             *('echo' if opt == '-echo' else opt
+                               for opt in options), **kwargs)
+        result = real_stty(command, fd, source, stage, *options, **kwargs)
+        if mode == 'restore-mismatch' and stage == 'sprawdzenie przywrócenia ustawień':
+            return b'0:0:0:0'
+        return result
+    runtime['stty'] = test_stty
 if mode == 'read-error':
-    def failed_read(fd, size):
-        raise OSError(errno.EIO, 'synthetic failure')
-    os.read = failed_read
+    real_call = runtime['terminal_call']
+    def test_read(source, stage, function, *args, **kwargs):
+        if function is os.read:
+            def failed_read(*args):
+                raise OSError(errno.EIO, 'synthetic failure')
+            function = failed_read
+        return real_call(source, stage, function, *args, **kwargs)
+    runtime['terminal_call'] = test_read
+if mode == 'no-stty':
+    runtime['STTY_COMMANDS'] = ()
+if mode == 'no-mask':
+    runtime['signal'].pthread_sigmask = None
 
 try:
-    if mode == 'diagnostic':
+    if mode in ('diagnostic', 'restore-mismatch'):
         sys.argv = [sys.argv[1], '--check-terminal']
         script['main']()
         sys.exit(0)
@@ -51,12 +73,13 @@ except script['Stop'] as error:
 '''
 
 
+
 class SecretTerminalTests(unittest.TestCase):
     @contextmanager
     def terminal(self, mode):
         master, slave = pty.openpty()
         before = termios.tcgetattr(slave)
-        process = subprocess.Popen([sys.executable, '-I', '-B', '-c', CHILD, str(SCRIPT), mode],
+        process = subprocess.Popen([sys.executable, '-I', '-B', '-c', CHILD, str(SCRIPT), mode, os.getenv('PCC_TEST_BUSYBOX', '')],
                                    stdin=slave, stdout=slave, stderr=slave,
                                    start_new_session=True)
         try:
@@ -126,7 +149,7 @@ class SecretTerminalTests(unittest.TestCase):
             self.assertEqual(process.wait(timeout=5), 3)
             result = self.receive(master)
             self.assertIn(b'stdin', result)
-            self.assertIn(b'/dev/tty', result)
+            self.assertIn(b'czyszczenia', result)
             self.assertNotIn(b'Password:', result)
             self.assertEqual(termios.tcgetattr(slave), before)
 
@@ -134,20 +157,37 @@ class SecretTerminalTests(unittest.TestCase):
         with self.terminal('diagnostic') as (master, slave, before, process):
             self.assertEqual(process.wait(timeout=5), 0)
             result = self.receive(master)
-            self.assertIn(b'stdin: echo', result)
+            self.assertIn(b'stdin,', result)
             self.assertNotIn(b'Has', result)
             self.assertEqual(termios.tcgetattr(slave), before)
 
     def test_no_terminal_reports_operation_and_errno_without_prompting(self):
-        result = subprocess.run([sys.executable, '-I', '-B', '-c', CHILD, str(SCRIPT), 'no-tty'],
+        result = subprocess.run([sys.executable, '-I', '-B', '-c', CHILD, str(SCRIPT), 'no-tty', os.getenv('PCC_TEST_BUSYBOX', '')],
                                 stdin=subprocess.DEVNULL, capture_output=True,
                                 start_new_session=True, timeout=5)
         self.assertEqual(result.returncode, 3)
         self.assertIn(b'stdin', result.stdout)
-        self.assertIn(b'ENOTTY', result.stdout)
+        self.assertIn(b'zapis ustawie', result.stdout)
         self.assertIn(b'/dev/tty', result.stdout)
         self.assertIn(b'ENXIO', result.stdout)
         self.assertNotIn(b'Password:', result.stderr)
+
+    def test_diagnostic_rejects_unverified_restoration(self):
+        with self.terminal('restore-mismatch') as (master, slave, before, process):
+            self.assertEqual(process.wait(timeout=5), 3)
+            result = self.receive(master)
+            self.assertIn(b'terminal nie potwierdzi', result)
+            self.assertNotIn(b'Has', result)
+            self.assertEqual(termios.tcgetattr(slave), before)
+
+    def test_missing_native_dependencies_fail_before_prompting(self):
+        for mode, message in (('no-stty', b'stty'), ('no-mask', b'maskowania')):
+            with self.subTest(mode=mode), self.terminal(mode) as (master, slave, before, process):
+                self.assertEqual(process.wait(timeout=5), 3)
+                output = self.receive(master)
+                self.assertIn(message, output)
+                self.assertNotIn(b'Password:', output)
+                self.assertEqual(termios.tcgetattr(slave), before)
 
 
 if __name__ == '__main__':

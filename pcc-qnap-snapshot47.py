@@ -271,7 +271,6 @@ from pathlib import PurePosixPath
 import signal
 import subprocess
 import sys
-import termios
 import time
 
 DATASET = 'zpool1/zfs530'
@@ -292,63 +291,111 @@ class TerminalUnavailable(Stop):
 def terminal_call(source, stage, function, *args, failure=Stop):
     try:
         return function(*args)
-    except (OSError, termios.error) as error:
+    except OSError as error:
         code = error.args[0] if error.args else None
         name = errno.errorcode.get(code, 'UNKNOWN')
         raise failure(f'{source}: {stage} ({name}).') from None
 
 
-def read_secret_on_terminal(fd, source, prompt):
-    saved = terminal_call(source, 'odczyt ustawień terminala', termios.tcgetattr, fd,
-                          failure=TerminalUnavailable)
+STTY_COMMANDS = (('/bin/stty',), ('/usr/bin/stty',), ('/sbin/stty',), ('/usr/sbin/stty',),
+                 ('/bin/busybox', 'stty'), ('/usr/bin/busybox', 'stty'), ('/sbin/busybox', 'stty'))
+PROMPT_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT,
+                  signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU)
+HIDDEN_FLAGS = {'-echo', '-echonl'}
+
+
+def find_stty():
+    for command in STTY_COMMANDS:
+        if os.path.isfile(command[0]) and os.access(command[0], os.X_OK):
+            return command
+    raise Stop('Brak wykonywalnego stty w katalogach systemowych.')
+
+
+def stty(command, fd, source, stage, *options, failure=Stop):
+    context = f'{source}, {" ".join(command)}: {stage}'
+    try:
+        result = subprocess.run((*command, *options), stdin=fd, capture_output=True, timeout=5,
+                                env={'LC_ALL': 'C', 'COLUMNS': '80'})
+    except subprocess.TimeoutExpired:
+        raise failure(f'{context}: przekroczono limit czasu.') from None
+    except OSError as error:
+        name = errno.errorcode.get(error.errno, 'UNKNOWN')
+        raise failure(f'{context} ({name}).') from None
+    if result.returncode:
+        raise failure(f'{context}: kod wyjścia {result.returncode}.')
+    return result.stdout
+
+
+def verify_stty(command, fd, source, stage, required):
+    state = stty(command, fd, source, stage, '-a')
+    flags = set(re.split(rb'[;\s]+', state))
+    wanted = {flag.encode('ascii') for flag in required}
+    opposites = {flag[1:] if flag.startswith(b'-') else b'-' + flag for flag in wanted}
+    if not wanted <= flags or opposites & flags:
+        raise Stop(f'{source}: {stage}: nie potwierdzono oczekiwanych flag terminala.')
+    return state
+
+
+def discard_input(command, fd, source):
+    # Noncanonical min=0,time=0 makes read return immediately once the queue is empty.
+    # Verify the mode and both numeric fields before reading even one byte.
+    stty(command, fd, source, 'ustawienie trybu czyszczenia wejścia',
+         '-echo', '-echonl', '-icanon', 'min', '0', 'time', '0')
+    state = verify_stty(command, fd, source, 'weryfikacja trybu czyszczenia wejścia',
+                        HIDDEN_FLAGS | {'-icanon'})
+    for field in (b'min', b'time'):
+        if re.findall(rb'(?<![\w-])' + field + rb'\s*=\s*(\d+)', state) != [b'0']:
+            raise Stop(f'{source}: stty nie potwierdziło parametrów nieblokującego odczytu.')
+    for _ in range(16):
+        try:
+            if not os.read(fd, 4096):
+                return
+        except BlockingIOError:
+            return
+        except OSError as error:
+            name = errno.errorcode.get(error.errno, 'UNKNOWN')
+            raise Stop(f'{source}: czyszczenie kolejki wejściowej ({name}).') from None
+    raise Stop(f'{source}: kolejka wejściowa nie została opróżniona w limicie.')
+
+
+def read_secret_on_terminal(command, fd, source, prompt):
     try:
         foreground = os.tcgetpgrp(fd)
     except OSError as error:
         if error.errno != errno.ENOTTY:
             name = errno.errorcode.get(error.errno, 'UNKNOWN')
             raise TerminalUnavailable(f'{source}: odczyt grupy terminala ({name}).') from None
-        # A passed-in PTY can accept termios even without a controlling terminal.
+        # Sudo can pass a usable PTY even without a controlling terminal.
     else:
         if foreground != os.getpgrp():
             raise TerminalUnavailable(f'{source}: proces nie jest w grupie pierwszoplanowej.')
+    saved = stty(command, fd, source, 'zapis ustawień terminala', '-g',
+                 failure=TerminalUnavailable).strip()
+    if not re.fullmatch(rb'[0-9A-Fa-f]+(?::[0-9A-Fa-f]+)+', saved) or len(saved) > 1024:
+        raise TerminalUnavailable(f'{source}: nieobsługiwany format stty -g.')
 
-    quiet = saved[:]
-    quiet[0] = (quiet[0] | termios.ICRNL) & ~(termios.IGNCR | termios.INLCR)
-    quiet[3] = (quiet[3] | termios.ICANON | termios.ISIG) & ~(termios.ECHO | termios.ECHONL)
-    configured = False
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, PROMPT_SIGNALS)
     try:
-        terminal_call(source, 'wyłączenie echa', termios.tcsetattr,
-                      fd, termios.TCSANOW, quiet, failure=TerminalUnavailable)
-        configured = True
-        actual = terminal_call(source, 'weryfikacja echa', termios.tcgetattr, fd,
-                               failure=TerminalUnavailable)
-        if actual[3] & (termios.ECHO | termios.ECHONL) or not actual[3] & termios.ICANON:
-            raise TerminalUnavailable(f'{source}: terminal nie potwierdził ukrytego trybu liniowego.')
-        terminal_call(source, 'odrzucenie wejścia sprzed monitu', termios.tcflush, fd,
-                      termios.TCIFLUSH, failure=TerminalUnavailable)
+        discard_input(command, fd, source)
+        stty(command, fd, source, 'ustawienie ukrytego trybu liniowego',
+             '-echo', '-echonl', 'icanon', 'isig', 'icrnl', '-igncr', '-inlcr')
+        verify_stty(command, fd, source, 'weryfikacja ukrytego trybu liniowego',
+                    HIDDEN_FLAGS | {'icanon', 'isig', 'icrnl', '-igncr', '-inlcr'})
         if prompt is None:
-            return source
+            return f'{source}, {" ".join(command)}'
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         print(prompt, end='', file=sys.stderr, flush=True)
         data = terminal_call(source, 'odczyt ukrytego pola', os.read, fd, 4096)
     finally:
-        # Protect restoration against repeated signals and foreground changes.
-        mask = signal.pthread_sigmask(signal.SIG_BLOCK, PROMPT_SIGNALS)
+        signal.pthread_sigmask(signal.SIG_BLOCK, PROMPT_SIGNALS)
         try:
-            # Even a failed ioctl may have applied part of the requested mode.
-            # A descriptor that refused any change can be discarded safely.
             try:
-                unchanged = not configured and termios.tcgetattr(fd) == saved
-            except (OSError, termios.error):
-                unchanged = False
-            if not unchanged:
-                try:
-                    terminal_call(source, 'wyczyszczenie wejścia', termios.tcflush, fd, termios.TCIFLUSH)
-                finally:
-                    terminal_call(source, 'przywrócenie ustawień terminala', termios.tcsetattr,
-                                  fd, termios.TCSANOW, saved)
-                    if terminal_call(source, 'weryfikacja przywrócenia ustawień',
-                                     termios.tcgetattr, fd) != saved:
-                        raise Stop(f'{source}: terminal nie potwierdził przywrócenia ustawień.')
+                discard_input(command, fd, source)
+            finally:
+                stty(command, fd, source, 'przywrócenie ustawień terminala', saved.decode('ascii'))
+                restored = stty(command, fd, source, 'sprawdzenie przywrócenia ustawień', '-g').strip()
+                if restored != saved:
+                    raise Stop(f'{source}: terminal nie potwierdził przywrócenia ustawień.')
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
@@ -361,11 +408,11 @@ def read_secret_on_terminal(fd, source, prompt):
         raise Stop('Ukryte pole zawiera niepoprawne dane UTF-8.') from None
 
 
-PROMPT_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT,
-                  signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU)
-
-
 def read_secret(prompt):
+    if not callable(getattr(signal, 'pthread_sigmask', None)):
+        raise Stop('Python nie udostępnia maskowania sygnałów niezbędnego do przywracania terminala.')
+    command = find_stty()
+
     def interrupted(signum, _frame):
         raise Stop(f'Przerwano odczyt ukrytego pola ({signal.Signals(signum).name}).')
 
@@ -374,7 +421,7 @@ def read_secret(prompt):
         for signum in PROMPT_SIGNALS:
             previous[signum] = signal.signal(signum, interrupted)
         try:
-            return read_secret_on_terminal(0, 'stdin', prompt)
+            return read_secret_on_terminal(command, 0, 'stdin', prompt)
         except TerminalUnavailable as error:
             first_error = str(error)
         try:
@@ -382,7 +429,7 @@ def read_secret(prompt):
                                 os.open, '/dev/tty', os.O_RDWR | os.O_NOCTTY,
                                 failure=TerminalUnavailable)
             try:
-                selected = read_secret_on_terminal(tty, '/dev/tty', prompt)
+                selected = read_secret_on_terminal(command, tty, '/dev/tty', prompt)
                 if prompt is None:
                     print(first_error, file=sys.stderr)
                 return selected
