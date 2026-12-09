@@ -193,10 +193,12 @@ def remove_owned_app(api, client, journal):
     print('Scope: recorded PCC app, images, identities and private files. Plex, archives, logs and snapshots are preserved.')
     summary = ', '.join([*(row.get('username') or row['name'] for row in record['identities'].values()),
                          *(record['images']), *(record['datasets']), *(record['private'])])
+    emit('stage', code='UNINSTALL_CONFIRM')
     if not confirm_uninstall(summary[:650]):
         raise InstallError('Complete Uninstall cancelled')
     # Keep the worker's own lock from the idle check through the confirmed
     # stop. An already deleted app cannot run workers through the PCC project.
+    emit('stage', code='UNINSTALL_REMOVE')
     state = STATE / 'state'
     has_state = state.is_dir()
     if has_state and (state.resolve(strict=True) != state or _zfs(api, str(state)) != (
@@ -245,6 +247,7 @@ def remove_owned_app(api, client, journal):
         raise InstallError('Docker still reports resources in the PCC project')
     record['stage'] = 'app_removed'
     journal.save()
+    emit('stage', code='UNINSTALL_CLEANUP')
     for kind in ORDER[1:]:
         remove_identity(client, journal, kind)
     remove_images(record)

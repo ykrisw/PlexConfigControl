@@ -568,6 +568,16 @@ def preflight(client, args, private, *, check_preparation=True):
 
 
 def ask_password_verifier():
+    from plexconfigcontrol import setup_protocol
+    if setup_protocol._enabled:
+        while True:
+            try:
+                password = setup_protocol.panel_password()
+                if not password:
+                    raise ValueError('Empty password')
+                return password_verifier(password)
+            except ValueError:
+                print("Hasło musi mieć od 1 do 4096 znaków.", flush=True)
     while True:
         password = getpass.getpass("Nowe hasło do panelu PlexConfigControl: ")
         if not password:
@@ -897,6 +907,8 @@ def main():
             else:
                 args.krok = choose_action(installed)
         if args.krok == 'odinstaluj':
+            from plexconfigcontrol.setup_protocol import emit
+            emit('stage', code='UNINSTALL_CHECK')
             from plexconfigcontrol.host_uninstall import uninstall
             with Client() as client:
                 uninstall(LocalMiddleware(), client)

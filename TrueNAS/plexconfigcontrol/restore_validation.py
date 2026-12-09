@@ -142,6 +142,8 @@ class RestoreValidation:
                 operation.phase=Phase.IDLE
                 operation.kind=None
                 operation.archive_identity=None
+                details=operation.validation_details or {}
                 operation.validation_details=None
+            self.history.add('RESTORE','CANCELLED','Restore preparation was cancelled.',details.get('archive'))
             try: self.progress.update('CANCELLED')
             except ValueError: pass

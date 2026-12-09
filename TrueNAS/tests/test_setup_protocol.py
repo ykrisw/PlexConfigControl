@@ -17,6 +17,14 @@ class SetupProtocolTests(unittest.TestCase):
         self.assertTrue(event['secret'])
         self.assertNotIn('my secret', repr(event))
 
+    def test_password_pair_returns_only_matched_value_to_host(self):
+        with patch.object(protocol, 'emit') as emit, \
+             patch.object(protocol.sys, 'stdin', io.StringIO('{"answer":"matched"}\n')):
+            self.assertEqual(protocol.panel_password(), 'matched')
+        self.assertEqual(emit.call_args.kwargs['input_kind'], 'password-pair')
+        self.assertTrue(emit.call_args.kwargs['secret'])
+        self.assertNotIn('matched', repr(emit.call_args))
+
     def test_confirmation_token_is_sent_as_metadata(self):
         with patch.object(protocol, 'emit') as emit, \
              patch.object(protocol.sys, 'stdin', io.StringIO('{"answer":"od nowa"}\n')):

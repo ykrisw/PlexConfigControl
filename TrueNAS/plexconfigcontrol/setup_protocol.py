@@ -18,14 +18,15 @@ def emit(kind, **values):
         sys.__stdout__.flush()
 
 
-def _ask(text, secret=False):
+def _ask(text, secret=False, input_kind=None):
     context = '\n'.join(_context)[-6000:]
     choices = re.findall(r'^\s*(\d+)\. (.+\(/mnt/[^\r\n]+\))\s*$', context, re.MULTILINE)
     if secret or not re.search('Numer z listy|Enter a number or a custom path', text):
         choices = []
     confirmation = re.search(r'(?:Wpisz (od nowa|tak), aby|Type (start over|yes) to)', text)
     token = next((value for value in confirmation.groups() if value), None) if confirmation else None
-    emit('prompt', message=text, secret=secret, choices=choices, confirmation=token, context=context)
+    options = {'input_kind': input_kind} if input_kind else {}
+    emit('prompt', message=text, secret=secret, choices=choices, confirmation=token, context=context, **options)
     line = sys.stdin.readline()
     if not line:
         raise EOFError('Desktop installer disconnected')
@@ -36,6 +37,10 @@ def _ask(text, secret=False):
     if '\n' in answer or '\r' in answer or '\x00' in answer:
         raise ValueError('Use a single line of text')
     return answer
+
+
+def panel_password():
+    return _ask('Ustaw hasło do panelu PlexConfigControl.', secret=True, input_kind='password-pair')
 
 
 def enable():
@@ -73,8 +78,8 @@ def choose_action(language="pl", *, installed=True):
 def confirm_uninstall(summary):
     if not _enabled:
         return input('Wpisz tak, aby usunąć PCC / Type yes to remove PCC: ').strip().lower() in ('yes', 'tak')
-    emit('prompt', input_kind='uninstall', confirmation='yes', secret=False, choices=[], context='',
-         message='Zostaną usunięte zapisane zasoby PCC. Dane Plex, archiwa, logi i snapshoty zostaną zachowane.\n' + summary,
-         message_en='Recorded PCC resources will be removed. Plex data, archives, logs and snapshots will be preserved.\n' + summary)
+    emit('prompt', input_kind='uninstall', confirmation='yes', secret=False, choices=[], context='', inventory=summary,
+         message='Usunąć aplikację i należące do niej zasoby PCC? Dane Plex, archiwa, logi i migawki zostaną zachowane.',
+         message_en='Remove PCC and its owned resources? Plex data, archives, logs and snapshots will be preserved.')
     reply = json.loads(sys.stdin.readline())
     return isinstance(reply, dict) and reply.get('answer') == 'yes'
