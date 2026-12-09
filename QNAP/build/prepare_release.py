@@ -13,6 +13,17 @@ PRODUCT = "PlexConfigControl 1.6.7 QuTShero"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_SHA256 = "6d71dd5161101fcc8dba84c9ec6181ffa50ac2ff9e66678c18653d48a233b0e9"
 PANEL_WORDING = {
+    'Restore nie powiodło się przed zapisem konfiguracji. Zapisany snapshot': 'Przywracanie nie powiodło się przed zapisem konfiguracji. Zapisana migawka',
+    'Rollback został zweryfikowany. Restore nadal ma wynik FAILED; sprawdź pozostały snapshot i sprzątanie.': 'Zweryfikowano powrót do poprzedniej konfiguracji. Przywracanie pozostaje nieudane. Sprawdź pozostałą migawkę i stan sprzątania.',
+    'usunięcie snapshotu': 'usunięcie migawki',
+    'Restore zostało przerwane': 'Przywracanie zostało przerwane',
+    'Backup nie zakończył się sukcesem': 'Tworzenie kopii nie powiodło się',
+    'Backup nie powiódł się': 'Tworzenie kopii nie powiodło się',
+    'Backup został przerwany': 'Tworzenie kopii zostało przerwane',
+    'Pierwotny Backup nadal ma wynik FAILED': 'Pierwotna próba utworzenia kopii nadal jest oznaczona jako nieudana',
+    'Usunięcie zachowanego snapshotu Restore': 'Usunięcie migawki zachowanej po przywracaniu',
+    'Last Backup completed successfully: ': 'Backup created successfully: ',
+    'Last Restore completed successfully. Archive: ': 'Configuration restored successfully. Archive: ',
     'Ostatni Backup zakończył się sukcesem': 'Utworzenie kopii zapasowej powiodło się',
     'Restore jest w toku': 'Trwa przywracanie konfiguracji',
     'Restore zweryfikowane': 'Przywrócona konfiguracja została zweryfikowana',
@@ -215,7 +226,6 @@ def prepare(destination):
     assert "row-gap:34px" in css and "row-gap:12px" in css
     (static / "qnap-tools.css").write_text(css.replace('--q-line:light-dark(#a5adb6', '--q-line:light-dark(#69727c') + """
 html, body { margin: 0; min-height: 100%; }
-.pcc-shell .pcc-brand-version { font-size: 40%; font-weight: 400; }
 .pcc-shell :is(button, input[type=password], input[type=text]),
 .pcc-qnap-dialog :is(button, input) {
   -webkit-appearance: none;
