@@ -64,7 +64,7 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
   const prefix=find('[data-backup-prefix]');
   const showWorkspace=mountOperationWorkspace(root,find('.pcc-archives'),lifecycle.signal);
   const showProgress=mountStageProgress(find('.pcc-stage-progress'),'BACKUP');
-  const showProgressText=mountProgressText(find('[data-backup-progress]'),language,lifecycle.signal);
+  const showProgressText=mountProgressText(find('[data-backup-progress]'),language,lifecycle.signal,signal=>client.operation(signal));
   const stages={
     PREPARING:tx('Preparing backup…','Przygotowywanie kopii…'),
     CREATING_SNAPSHOT:tx('Creating a temporary snapshot…','Tworzenie tymczasowej migawki…'),

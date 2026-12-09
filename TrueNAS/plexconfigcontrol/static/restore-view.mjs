@@ -61,7 +61,7 @@ export function mountRestoreView(root, client, {language='en'}={}) {
   const lifecycle = new AbortController();
   const showWorkspace=mountOperationWorkspace(root,find('.pcc-archive-card'),lifecycle.signal);
   const showProgress=mountStageProgress(find('.pcc-stage-progress'),'RESTORE');
-  const showProgressText=mountProgressText(progress,language,lifecycle.signal);
+  const showProgressText=mountProgressText(progress,language,lifecycle.signal,signal=>client.operation(signal));
   const dialog=find('[data-restore-dialog]'),confirmationInput=find('[data-confirm-restore]');
   let confirmed=null,disposeControls;
   find('[data-submission-check]').textContent=tx('Check Status','Sprawdź stan');
