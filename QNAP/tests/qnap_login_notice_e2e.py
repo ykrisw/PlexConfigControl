@@ -81,7 +81,7 @@ def sign_in(page, language):
 
 engine=os.environ.get('PCC_TEST_BROWSER','chromium')
 with sync_playwright() as p:
-    browser=getattr(p,engine).launch()
+    browser=p.chromium.launch(channel='msedge') if engine=='msedge' else getattr(p,engine).launch()
     fixture=Fixture('en','light')
     fixture.signed_in=fixture.review=True
     page=browser.new_page()
@@ -115,7 +115,7 @@ with sync_playwright() as p:
             backup='Backup' if language=='en' else 'Kopia zapasowa'
             page.get_by_role('tab',name=backup,exact=True).click()
             notice=page.locator('[data-backup-unavailable]')
-            message='Sign in to QNAP before creating a backup.' if language=='en' else 'Zaloguj się na Qnap przed utworzeniem kopii zapasowej'
+            message='Sign in to QNAP before creating a backup.' if language=='en' else 'Zaloguj się do QNAP przed utworzeniem kopii zapasowej.'
             expect(notice).to_have_text(message)
             expect(notice).to_be_visible()
             expect(page.locator('[data-create]')).to_be_disabled()
