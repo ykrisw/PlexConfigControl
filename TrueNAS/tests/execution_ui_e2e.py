@@ -237,6 +237,10 @@ def restore_case(browser, output, language, theme, width):
         expect(page.locator('[data-restore-progress-heading] [data-restore-action=refresh]')).to_be_visible()
         fixture.plex='STOPPED';page.locator('[data-restore-action=refresh]').click();expect(execute).to_be_enabled();execute.click()
         dialog=page.locator('[data-restore-dialog]');check_dialog(page,dialog,theme)
+        expect(dialog.locator('[data-restore-backup-advice]')).to_have_text(
+            'Przed przywróceniem upewnij się, że masz aktualne, zweryfikowane archiwum kopii zapasowej bieżącej konfiguracji Plex.'
+            if language=='pl' else 'Before restoring, make sure you have a recent, verified backup archive of your current Plex configuration.')
+        assert not fixture.posts
         typed=dialog.locator('[data-confirm-restore]');confirm=dialog.locator('[data-restore-dialog-confirm]')
         typed.fill('restore');expect(confirm).to_be_disabled();typed.fill('RESTORE');expect(confirm).to_be_enabled()
         page.screenshot(path=str(output/f'restore-confirm-{language}-{theme}-{width}.png'),full_page=True)

@@ -1,7 +1,7 @@
-name: PlexConfigControl 1.6.7 TrueNAS Scale Preview 2
+name: PlexConfigControl 1.6.7 TrueNAS Scale Preview 3
 on:
   push:
-    branches: [qualification/truenas-1.6.7-preview2]
+    branches: [qualification/truenas-1.6.7-preview3]
   workflow_dispatch:
 defaults:
   run:
@@ -158,7 +158,7 @@ jobs:
         run: python deploy/desktop/package.py artifacts/${{ matrix.platform }}.tar.gz release ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4
         with:
-          name: truenas-167-preview2-input-${{ matrix.platform }}
+          name: truenas-167-preview3-input-${{ matrix.platform }}
           path: TrueNAS/release/*
           compression-level: 0
           retention-days: 7
@@ -183,14 +183,18 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: truenas-167-preview2-input-${{ matrix.platform }}
+          name: truenas-167-preview3-input-${{ matrix.platform }}
           path: TrueNAS/download
       - name: Launch the independent installer from its downloaded ZIP
-        run: python tests/desktop_distribution_e2e.py download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW2.zip
-      - uses: actions/upload-artifact@v4
+        run: python tests/desktop_distribution_e2e.py download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW3.zip
+      - uses: actions/upload-artifact@v7
+        id: installer
         with:
-          name: PlexConfigControl-TrueNAS-1.6.7-${{ matrix.platform }}-PREVIEW2
-          path: TrueNAS/download/*
-          compression-level: 0
+          path: TrueNAS/download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW3.zip
+          archive: false
           retention-days: 30
           if-no-files-found: error
+      - name: Confirm that the published ZIP has the verified SHA-256
+        env:
+          ARTIFACT_DIGEST: ${{ steps.installer.outputs.artifact-digest }}
+        run: python -c "from os import environ; from pathlib import Path; assert Path('download/SHA256SUMS').read_text().split()[0] == environ['ARTIFACT_DIGEST']"

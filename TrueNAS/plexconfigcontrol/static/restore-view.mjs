@@ -44,6 +44,7 @@ export function mountRestoreView(root, client, {language='en'}={}) {
     </section>
     <dialog data-restore-dialog class="pcc-notification-dialog pcc-password-dialog" aria-label="${tx('Confirm Restore','Potwierdź przywracanie')}"><form data-restore-confirm-form>
       <h3>${tx('Confirm Restore','Potwierdź przywracanie')}</h3><p>${tx('This will replace the current Plex configuration. Plex will remain stopped.','Ta operacja zastąpi bieżącą konfigurację Plex. Plex pozostanie zatrzymany.')}</p>
+      <p data-restore-backup-advice>${tx('Before restoring, make sure you have a recent, verified backup archive of your current Plex configuration.','Przed przywróceniem upewnij się, że masz aktualne, zweryfikowane archiwum kopii zapasowej bieżącej konfiguracji Plex.')}</p>
       <p><strong data-confirm-archive></strong></p><label>${tx('Type RESTORE to confirm','Wpisz RESTORE, aby potwierdzić')}<input data-confirm-restore autocomplete="off" spellcheck="false"></label>
       <div class="pcc-dialog-actions"><button type="button" data-restore-dialog-cancel>${tx('Cancel','Anuluj')}</button><button type="submit" data-restore-dialog-confirm disabled>${tx('Restore','Przywróć')}</button></div>
     </form></dialog>`;
