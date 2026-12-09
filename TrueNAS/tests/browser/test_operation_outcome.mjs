@@ -8,7 +8,7 @@ const snapshot=()=>({operation:{kind:'BACKUP',phase:'SUCCESS',snapshot_id:null,o
   progress:{operation:'BACKUP',stage:'COMPLETED',active:false,finished:100}});
 
 test('success needs consistent operation progress and completed cleanup, never an archive list alone',()=>{
-  assert.match(backupResult(snapshot()),/Last Backup completed successfully/);
+  assert.match(backupResult(snapshot()),/Backup created successfully/);
   for(const mutate of [s=>s.operation.phase='RUNNING',s=>s.operation.phase='RECOVERY_REQUIRED',
     s=>s.operation.snapshot_id='retained',s=>delete s.operation.snapshot_id,
     s=>s.progress.stage='CLEANUP_REQUIRED',s=>s.progress.active=true,s=>s.progress.finished=null,
@@ -22,7 +22,7 @@ test('success needs consistent operation progress and completed cleanup, never a
 test('published and ambiguous failures never become success and are translated',()=>{
   const published={kind:'BACKUP',phase:'RECOVERY_REQUIRED',outcome:outcome('BACKUP_PUBLISHED_REVIEW')};
   assert.match(recoveryOutcome(published),/not a successful Backup/);
-  assert.match(recoveryOutcome(published,'pl'),/Backup nie zakończył się sukcesem/);
+  assert.match(recoveryOutcome(published,'pl'),/Tworzenie kopii nie powiodło się/);
   assert.match(recoveryOutcome({...published,outcome:outcome('BACKUP_PUBLICATION_UNCERTAIN')}),/could not be confirmed/);
   assert.equal(backupResult({...snapshot(),operation:{...snapshot().operation,...published}}),'');
 });
@@ -31,7 +31,7 @@ test('failed and reconciled operations remain failed in English and Polish',()=>
   for(const code of ['BACKUP_FAILED','BACKUP_RECONCILED']){
     const value=snapshot();value.operation.phase='FAILED';value.operation.outcome=outcome(code);value.progress.stage='FAILED';
     assert.ok(backupResult(value));assert.ok(backupResult(value,'pl'));
-    assert.doesNotMatch(backupResult(value),/completed successfully/);
+    assert.doesNotMatch(backupResult(value),/created successfully/);
   }
   const value=snapshot();value.operation.phase='FAILED';value.operation.outcome=outcome('BACKUP_RECONCILED');
   assert.match(backupResult(value),/original Backup remains FAILED/);
@@ -49,7 +49,7 @@ test('malformed unknown or unrelated outcomes cannot publish arbitrary strings',
 
 test('interrupted historical results cannot be reused as active or successful completion',()=>{
   const data={kind:'BACKUP',phase:'RECOVERY_REQUIRED',outcome:{code:'BACKUP_INTERRUPTED',archive:null}};
-  assert.match(recoveryOutcome(data,'pl'),/Backup został przerwany/);
+  assert.match(recoveryOutcome(data,'pl'),/Tworzenie kopii zostało przerwane/);
   assert.equal(backupResult({...snapshot(),operation:{...snapshot().operation,outcome:data.outcome}}),'');
   assert.equal(recoveryOutcome({...data,phase:'RUNNING'}),'');
 });
@@ -57,9 +57,9 @@ test('interrupted historical results cannot be reused as active or successful co
 test('Restore success requires consistent completion and never reports current Plex state',async()=>{
   const {restoreResult}=await import('../../plexconfigcontrol/static/operation-outcome.mjs');
   const base=snapshot();base.operation.kind='RESTORE';base.operation.outcome=outcome('RESTORE_COMPLETED');base.progress.operation='RESTORE';
-  assert.match(restoreResult(base),/Last Restore completed successfully/);
-  assert.match(restoreResult(base,'pl'),/Ostatnie przywracanie zakończyło się sukcesem/);
-  assert.equal(restoreResult(base),'Last Restore completed successfully. Archive: '+base.operation.outcome.archive);
+  assert.match(restoreResult(base),/Configuration restored successfully/);
+  assert.match(restoreResult(base,'pl'),/Przywrócenie konfiguracji powiodło się/);
+  assert.equal(restoreResult(base),'Configuration restored successfully. Archive: '+base.operation.outcome.archive);
   for(const mutate of [s=>s.operation.phase='RECOVERY_REQUIRED',s=>s.operation.snapshot_id='retained',
     s=>s.progress.active=true,s=>s.progress.stage='CLEANUP_REQUIRED',s=>s.progress.operation='BACKUP',
     s=>s.publication.pending=true,s=>s.operation.outcome=outcome('BACKUP_COMPLETED')]){
@@ -72,7 +72,7 @@ test('verified rollback remains failed and is distinct from uncertain recovery a
   assert.match(recoveryOutcome(data('RESTORE_ROLLBACK_VERIFIED')),/Restore remains FAILED/);
   assert.match(recoveryOutcome(data('RESTORE_RECOVERY_UNCONFIRMED')),/Recovery could not be verified/);
   assert.match(recoveryOutcome(data('RESTORE_VERIFIED_REPORTING_FAILED')),/final reporting failed/);
-  assert.match(recoveryOutcome(data('RESTORE_INTERRUPTED'),'pl'),/Restore zostało przerwane/);
+  assert.match(recoveryOutcome(data('RESTORE_INTERRUPTED'),'pl'),/Przywracanie zostało przerwane/);
   assert.equal(recoveryOutcome({...data('RESTORE_ROLLBACK_VERIFIED'),kind:'BACKUP'}),'');
 });
 
@@ -81,7 +81,7 @@ test('Restore failure before writes never becomes successful or verified rollbac
   const value=snapshot();value.operation.kind='RESTORE';value.operation.phase='FAILED';value.operation.outcome=outcome('RESTORE_FAILED_UNCHANGED');
   assert.match(restoreResult(value),/before configuration writes/);
   assert.match(restoreResult(value,'pl'),/przed zapisem konfiguracji/);
-  assert.doesNotMatch(restoreResult(value),/completed successfully|Rollback was verified/);
+  assert.doesNotMatch(restoreResult(value),/restored successfully|Rollback was verified/);
 });
 
 test('an admitted request cannot display an older operation success or unconfirmed journal completion',async()=>{
@@ -96,7 +96,7 @@ test('an admitted request cannot display an older operation success or unconfirm
     for(const state of ['QUEUED','RUNNING','RECOVERY_REQUIRED','FAILED']){
       value.execution.state=state;assert.equal(render(value),'');
     }
-    value.execution.state='SUCCEEDED';assert.match(render(value),/completed successfully/);
+    value.execution.state='SUCCEEDED';assert.match(render(value),kind==='BACKUP'?/created successfully/:/restored successfully/);
     value.execution.request_id='bad-id';assert.equal(render(value),'');
   }
 });

@@ -18,23 +18,23 @@ export function recoveryOutcome(data,language='en'){
      !['RECOVERY_REQUIRED','FAILED'].includes(data.phase))return '';
   const messages={
     RESTORE_FAILED_UNCHANGED:tx('Restore failed before configuration writes. Any recorded snapshot or temporary files still require review.',
-      'Restore nie powiodło się przed zapisem konfiguracji. Zapisany snapshot lub pliki tymczasowe mogą nadal wymagać sprawdzenia.'),
+      'Przywracanie nie powiodło się przed zapisem konfiguracji. Zapisana migawka lub pliki tymczasowe mogą nadal wymagać sprawdzenia.'),
     RESTORE_ROLLBACK_VERIFIED:tx('Rollback was verified. Restore remains FAILED; review any remaining snapshot or cleanup. Plex was not started by the panel.',
-      'Rollback został zweryfikowany. Restore nadal ma wynik FAILED; sprawdź pozostały snapshot i sprzątanie. Panel nie uruchomił Plex.'),
+      'Zweryfikowano powrót do poprzedniej konfiguracji. Przywracanie pozostaje nieudane. Sprawdź pozostałą migawkę i stan sprzątania. Panel nie uruchomił Plex.'),
     RESTORE_RECOVERY_UNCONFIRMED:tx('Configuration may have changed. Recovery could not be verified. Do not start Plex until the configuration is checked.',
       'Konfiguracja mogła się zmienić. Nie udało się zweryfikować odzyskania danych. Nie uruchamiaj Plex przed sprawdzeniem konfiguracji.'),
     RESTORE_VERIFIED_REPORTING_FAILED:tx('Restored configuration and snapshot removal were verified, but final reporting failed. Full operation review is still required.',
-      'Zweryfikowano przywróconą konfigurację i usunięcie snapshotu, ale zapis raportu nie powiódł się. Nadal trzeba sprawdzić pełny wynik operacji.'),
+      'Zweryfikowano przywróconą konfigurację i usunięcie migawki, ale zapis raportu nie powiódł się. Nadal trzeba sprawdzić pełny wynik operacji.'),
     RESTORE_INTERRUPTED:tx('Restore was interrupted. Its final result is unconfirmed; recovery checks are required before starting Plex.',
-      'Restore zostało przerwane. Nie potwierdzono wyniku końcowego; przed uruchomieniem Plex trzeba sprawdzić stan odzyskiwania.'),
+      'Przywracanie zostało przerwane. Nie potwierdzono wyniku końcowego; przed uruchomieniem Plex trzeba sprawdzić stan odzyskiwania.'),
     BACKUP_PUBLISHED_REVIEW:tx('An archive was saved before the operation failed. This is not a successful Backup; verify the retained archive before use.',
-      'Archiwum zostało zapisane przed wystąpieniem błędu. Backup nie zakończył się sukcesem; przed użyciem zweryfikuj zachowane archiwum.'),
+      'Archiwum zostało zapisane przed wystąpieniem błędu. Tworzenie kopii nie powiodło się; przed użyciem zweryfikuj zachowane archiwum.'),
     BACKUP_PUBLICATION_UNCERTAIN:tx('Archive saving could not be confirmed. Check the recorded files before using a copy.',
       'Nie udało się potwierdzić zapisu archiwum. Przed użyciem kopii sprawdź pliki zapisane w szczegółach operacji.'),
     BACKUP_FAILED:tx('Backup failed. No new archive has been confirmed.',
-      'Backup nie powiódł się. Nie potwierdzono utworzenia nowego archiwum.'),
+      'Tworzenie kopii nie powiodło się. Nie potwierdzono utworzenia nowego archiwum.'),
     BACKUP_INTERRUPTED:tx('Backup was interrupted. Its final result is unconfirmed; recovery checks are required.',
-      'Backup został przerwany. Nie potwierdzono jego wyniku końcowego; wymagane jest sprawdzenie stanu odzyskiwania.'),
+      'Tworzenie kopii zostało przerwane. Nie potwierdzono jego wyniku końcowego; wymagane jest sprawdzenie stanu odzyskiwania.'),
   };
   return messages[outcome.code]||'';
 }
@@ -54,10 +54,10 @@ export function backupResult(snapshot,language='en'){
   const pl=language==='pl',tx=(en,polish)=>pl?polish:en;
   if(executionMatches(snapshot,'BACKUP',true)&&outcome.code==='BACKUP_COMPLETED'&&operation.phase==='SUCCESS'&&progress?.operation==='BACKUP'&&
      progress.stage==='COMPLETED'&&progress.active===false&&Number.isFinite(progress.finished))
-    return tx('Last Backup completed successfully: ','Ostatni Backup zakończył się sukcesem: ')+outcome.archive;
+    return tx('Backup created successfully: ','Utworzenie kopii zapasowej powiodło się: ')+outcome.archive;
   if(operation.phase==='FAILED'&&outcome.code==='BACKUP_RECONCILED')
     return tx('The retained archive was fully reverified. The original Backup remains FAILED: ',
-      'Zachowane archiwum zostało ponownie w pełni zweryfikowane. Pierwotny Backup nadal ma wynik FAILED: ')+outcome.archive;
+      'Zachowane archiwum zostało ponownie w pełni zweryfikowane. Pierwotna próba utworzenia kopii nadal jest oznaczona jako nieudana: ')+outcome.archive;
   if(operation.phase==='FAILED'&&outcome.code==='BACKUP_FAILED')return recoveryOutcome(operation,language);
   return '';
 }
@@ -71,8 +71,8 @@ export function restoreResult(snapshot,language='en'){
   const pl=language==='pl',tx=(en,polish)=>pl?polish:en;
   if(executionMatches(snapshot,'RESTORE',true)&&operation.phase==='SUCCESS'&&outcome.code==='RESTORE_COMPLETED'&&progress?.operation==='RESTORE'&&
      progress.stage==='COMPLETED'&&progress.active===false&&Number.isFinite(progress.finished))
-    return tx('Last Restore completed successfully. Archive: ',
-      'Ostatnie przywracanie zakończyło się sukcesem. Archiwum: ')+outcome.archive;
+    return tx('Configuration restored successfully. Archive: ',
+      'Przywrócenie konfiguracji powiodło się. Archiwum: ')+outcome.archive;
   if(operation.phase==='FAILED'&&outcome.code==='RESTORE_FAILED_UNCHANGED')return recoveryOutcome(operation,language);
   return '';
 }

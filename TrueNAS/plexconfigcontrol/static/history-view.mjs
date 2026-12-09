@@ -101,7 +101,7 @@ export function mountHistoryView(root, client, {language = 'en', timezone = 'Eur
       text.textContent = `${date} · ${kind}`;
       if (event.archive) { const archive = document.createElement('small'); archive.textContent = event.archive; text.append(archive); }
       const status = document.createElement('span'); status.className = 'pcc-event-status'; status.dataset.status = event.status;
-      status.textContent = ({SUCCESS:tx('SUCCESS','SUKCES'),FAILED:tx('ERROR','BŁĄD'),WARNING:tx('WARNING','OSTRZEŻENIE'),INFO:tx('INFO','INFORMACJA')})[event.status] || String(event.status);
+      status.textContent = ({SUCCESS:tx('SUCCESS','SUKCES'),FAILED:tx('ERROR','BŁĄD'),CANCELLED:tx('CANCELLED','ANULOWANO'),WARNING:tx('WARNING','OSTRZEŻENIE'),INFO:tx('INFO','INFORMACJA')})[event.status] || String(event.status);
       input.setAttribute('aria-label', `${tx('Select','Zaznacz')}: ${date} · ${kind}`);
       row.append(input,text,status); list.append(row);
       if (input.dataset.eventId === focusedId) input.focus({preventScroll:true});

@@ -40,7 +40,7 @@ export function restorePresentation(state,language='en'){
   const details=restore?operation.validation_details:null;
   let notice=restoreError(state.error,language);
   if(!notice&&['FAILED','INTERRUPTED'].includes(details?.status))notice=restoreError(details.reason,language);
-  if(!notice&&executing)notice=tx('Restore is in progress. Plex will not be started by this panel.','Restore jest w toku. Panel nie uruchomi Plex.');
+  if(!notice&&executing)notice=tx('Restore is in progress. Plex will not be started by this panel.','Trwa przywracanie konfiguracji. Panel nie uruchomi Plex.');
   if(!notice&&(unresolved||phase==='RECOVERY_REQUIRED'))notice=tx('Recovery or cleanup must be completed before continuing.','Przed kontynuowaniem trzeba zakończyć odzyskiwanie lub sprzątanie.');
   const readiness=state.snapshot?.readiness;
   if(!notice&&waiting){

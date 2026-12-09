@@ -35,7 +35,7 @@ export function mountRecoveryView(root,client,{language='en'}={}){
       tx('This is an operation record, not proof that the archive exists or is valid. Full verification and confirmed recovery are still required. Automatic cleanup is disabled.',
          'To zapis operacji, a nie potwierdzenie obecności ani poprawności archiwum. Nadal wymagana jest pełna weryfikacja i potwierdzenie odzyskiwania. Automatyczne sprzątanie jest wyłączone.');
     const warning=find('[data-recovery-warning]');warning.hidden=!state.data?.loses_restore_recovery_point;
-    warning.textContent=tx('Deleting a retained Restore snapshot removes that rollback recovery point.','Usunięcie zachowanego snapshotu Restore oznacza utratę tego punktu odzyskiwania.');
+    warning.textContent=tx('Deleting a retained Restore snapshot removes that rollback recovery point.','Usunięcie migawki zachowanej po przywracaniu oznacza utratę tego punktu odzyskiwania.');
     find('[data-recovery-limit]').textContent=tx('Snapshot removal is unavailable in this installation. Publication recovery is also unavailable here. This view does not change Plex, archives or snapshots.','Usuwanie snapshotów jest niedostępne w tej instalacji. Odzyskiwanie przerwanego zapisu również nie jest tu dostępne. Ten widok nie zmienia stanu Plex, archiwów ani snapshotów.');
     find('[data-recovery-refresh]').textContent=tx('Refresh status','Odśwież stan');
     find('[data-recovery-refresh]').disabled=state.loading;

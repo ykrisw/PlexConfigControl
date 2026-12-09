@@ -55,7 +55,7 @@ class DesktopSetupTests(unittest.TestCase):
                     with patch.object(self.module, '__file__', str(directory / 'setup_app.py')), \
                          patch.object(self.module, 'image_path', return_value=image), \
                          patch.object(installer, 'connect') as connect:
-                        installer.run('192.0.2.10', 'admin', 'en')
+                        installer.run('192.0.2.10', 'admin', 'en', qualify_images=True)
                     connect.assert_not_called()
                     expected = 'MISSING_PAYLOAD' if missing else 'DAMAGED_PAYLOAD'
                     self.assertEqual(list(events.queue), [{'type': 'stage', 'code': 'VERIFY_PACKAGE'},
@@ -105,6 +105,41 @@ class DesktopSetupTests(unittest.TestCase):
         self.assertNotIn('account-secret', repr(delivered))
         self.assertIn(b'{"images":true}\n', [call.args[0] for call in channel.sendall.call_args_list])
         self.assertEqual(sftp.put.call_args.args[0], str(image))
+
+    def test_uninstall_does_not_open_or_send_the_image_bundle(self):
+        events = queue.Queue()
+        installer = self.module.Installer(events, threading.Event(), set(), {})
+        client, channel, stdout = Mock(), Mock(), Mock()
+        client.get_transport.return_value.open_session.return_value = channel
+        stdout.read.return_value = b'/var/tmp/pcc-gui.aabbccdd\n'
+        stdout.channel.recv_exit_status.return_value = channel.recv_exit_status.return_value = 0
+        client.exec_command.return_value = (None, stdout, None)
+        channel.recv.side_effect = [
+            (self.module.PREFIX + json.dumps(event) + '\n').encode()
+            for event in (
+                {'type':'prompt','input_kind':'action'},
+                {'type':'stage','code':'UNINSTALL_CHECK'},
+                {'type':'stage','code':'UNINSTALL_CONFIRM'},
+                {'type':'prompt','input_kind':'uninstall','confirmation':'yes'},
+                {'type':'stage','code':'UNINSTALL_REMOVE'},
+                {'type':'stage','code':'UNINSTALL_CLEANUP'},
+                {'type':'uninstalled'},
+            )
+        ] + [b'']
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            image = self.make_resources(directory)
+            image.unlink()
+            with patch.object(self.module, '__file__', str(directory/'setup_app.py')), \
+                 patch.object(self.module, 'image_path', return_value=image), \
+                 patch.object(installer, 'connect', return_value=client), \
+                 patch.object(installer, 'ask', side_effect=['odinstaluj','yes']), \
+                 patch.object(installer, 'upload') as upload, \
+                 patch.object(installer, 'send_images') as send_images:
+                installer.run('192.0.2.10', 'admin', 'en')
+            send_images.assert_not_called()
+            upload.assert_called_once()
+        self.assertEqual(list(events.queue)[-1], {'type':'uninstalled'})
 
     def test_renamed_folder_prompt_has_a_stable_retry_key(self):
         a = {'message': 'Nazwa nowego folderu kopii [Plex Config]: ', 'choices': [], 'secret': False}

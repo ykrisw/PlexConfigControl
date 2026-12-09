@@ -33,6 +33,10 @@ STAGES = {
     'UPLOAD_IMAGES': ('Sending application images', 'Przesyłanie obrazów aplikacji'),
     'CHECK_RUNTIME': ('Checking Plex compatibility', 'Sprawdzanie zgodności z Plexem'),
     'REGISTER_APP': ('Installing in TrueNAS Apps', 'Instalowanie w TrueNAS Apps'),
+    'UNINSTALL_CHECK': ('Checking PCC resource ownership', 'Sprawdzanie własności zasobów PCC'),
+    'UNINSTALL_CONFIRM': ('Confirm complete removal', 'Potwierdź całkowitą deinstalację'),
+    'UNINSTALL_REMOVE': ('Stopping PCC and removing its app resources', 'Zatrzymywanie PCC i usuwanie zasobów aplikacji'),
+    'UNINSTALL_CLEANUP': ('Removing remaining PCC resources', 'Usuwanie pozostałych zasobów PCC'),
     'VERIFY_APP': ('Waiting for the application to be ready', 'Sprawdzanie gotowości aplikacji'),
 }
 
@@ -51,12 +55,15 @@ def image_path(executable, platform):
     return Path(__file__).resolve().parent / 'payload' / IMAGE_ARCHIVE
 
 
-def verify_resources(language, payload_dir, image, *, cancelled):
+def verify_resources(language, payload_dir, image, *, cancelled, images_only=False):
     try:
         proof = json.loads((payload_dir / 'local-resources.json').read_text(encoding='utf-8'))
-        for path, expected in [(image, proof['images']['sha256']), *(
-            (payload_dir / name, proof['installers'][name]) for name in PAYLOAD_FILES.values()
-        )]:
+        resources = [(payload_dir / name, proof['installers'][name]) for name in PAYLOAD_FILES.values()]
+        if images_only:
+            resources = [(image, proof['images']['sha256'])]
+        elif image is not None:
+            resources.append((image, proof['images']['sha256']))
+        for path, expected in resources:
             checksum = hashlib.sha256()
             with path.open('rb') as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b''):
@@ -98,7 +105,7 @@ def prompt_feedback(event):
     if not lines:
         return ''
     last = lines[-1].strip()
-    prefixes = ('Hasło nie może', 'Hasła się różnią.', 'Hasło jest za długie.',
+    prefixes = ('Hasło nie może', 'Hasło musi mieć', 'Hasła się różnią.', 'Hasło jest za długie.',
                 'Wpisz poprawną nazwę folderu,', 'Podaj poprawny adres IPv4',
                 'The password must', 'The passwords do not match.',
                 'The password is too long.', 'Enter a valid folder name',
@@ -196,7 +203,7 @@ class Installer:
                 password = None
         return client
 
-    def run(self, host, user, language):
+    def run(self, host, user, language, *, qualify_images=False):
         client = None
         channel = None
         remote = None
@@ -204,7 +211,8 @@ class Installer:
             self.event('stage', code='VERIFY_PACKAGE')
             image = getattr(self, 'test_image', None) or image_path(Path(sys.executable).absolute(), sys.platform)
             payload = verify_resources(
-                language, Path(__file__).resolve().parent / 'payload', image, cancelled=self.cancelled)
+                language, Path(__file__).resolve().parent / 'payload', image if qualify_images else None,
+                cancelled=self.cancelled)
             self.event('stage', code='CONNECT')
             client = self.connect(host, user)
             _, stdout, _ = client.exec_command('umask 077; mktemp -d /var/tmp/pcc-gui.XXXXXXXX', timeout=15)
@@ -230,6 +238,7 @@ class Installer:
             last_error = ''
             panel_url = None
             uninstalled = False
+            selected_uninstall = False
             sudo_attempts = 0
             while True:
                 if self.cancelled.is_set():
@@ -239,7 +248,7 @@ class Installer:
                 except socket.timeout:
                     if channel.exit_status_ready():
                         break
-                    if time.monotonic() - last_output > 1200:
+                    if time.monotonic() - last_output > (360 if selected_uninstall else 1200):
                         raise SetupError('TIMEOUT')
                     continue
                 if not chunk:
@@ -267,14 +276,26 @@ class Installer:
                             try:channel.sendall((json.dumps({'answer':base64.b64encode(from_sources.encode()).decode('ascii')})+'\n').encode())
                             finally:channel.settimeout(.2)
                         elif event.get('type') == 'images':
+                            if selected_uninstall:
+                                raise SetupError('INSTALL_FAILED')
+                            channel.settimeout(15)
+                            verify_resources(language, payload.parent, image, cancelled=self.cancelled, images_only=True)
                             self.send_images(client, remote, image)
                             channel.sendall(b'{"images":true}\n')
+                            channel.settimeout(.2)
                             last_output = time.monotonic()
                         elif event.get('type') == 'uninstalled':
                             uninstalled = True
                         elif event.get('type') == 'prompt':
                             answer = self.ask(event)
-                            channel.sendall((json.dumps({'answer': answer}, ensure_ascii=False) + '\n').encode())
+                            if event.get('input_kind') == 'action':
+                                selected_uninstall = answer == 'odinstaluj'
+                            channel.settimeout(15)
+                            try:
+                                channel.sendall((json.dumps({'answer': answer}, ensure_ascii=False) + '\n').encode())
+                            finally:
+                                channel.settimeout(.2)
+                            last_output = time.monotonic()
                             answer = None
                         elif event.get('type') == 'stage':
                             self.events.put(event)
@@ -286,6 +307,12 @@ class Installer:
                             last_error = line[:600]
                 if len(buffer) > 65536:
                     buffer = buffer[-8192:]
+            exit_deadline = time.monotonic() + 15
+            while not channel.exit_status_ready():
+                if self.cancelled.wait(.1):
+                    raise Cancelled()
+                if time.monotonic() >= exit_deadline:
+                    raise SetupError('TIMEOUT')
             status = channel.recv_exit_status()
             if status != 0:
                 raise SetupError(last_error or 'INSTALL_FAILED')
@@ -313,7 +340,10 @@ class Installer:
                     try:
                         _, result, _ = client.exec_command('rm -f -- ' + remote + '/setup.py ' + remote
                                                            + '/PlexConfigControl-images.tar.gz; rmdir -- ' + remote, timeout=10)
-                        result.channel.recv_exit_status()
+                        deadline = time.monotonic() + 10
+                        while not result.channel.exit_status_ready() and time.monotonic() < deadline:
+                            time.sleep(.1)
+                        result.channel.close()
                     except Exception:
                         pass
                 client.close()
@@ -354,12 +384,15 @@ class SetupWindow:
         self.host = tk.StringVar()
         self.user = tk.StringVar()
         self.prompt_value = tk.StringVar()
-        root.title('PlexConfigControl 1.6.6 TrueNAS Scale Preview 1')
+        self.repeated_password = tk.StringVar()
+        self.uninstall_confirmed = False
+        root.title('PlexConfigControl 1.6.7 TrueNAS Scale Preview 2')
         root.geometry('660x530')
         root.minsize(620, 500)
         style = ttk.Style(root)
         style.configure('Title.TLabel', font=('TkDefaultFont', 20, 'bold'))
         style.configure('Subtitle.TLabel', font=('TkDefaultFont', 11))
+        style.configure('Error.TLabel', foreground='#b00020')
         outer = ttk.Frame(root, padding=26)
         outer.pack(fill='both', expand=True)
         ttk.Label(outer, text='PlexConfigControl', style='Title.TLabel').pack(anchor='w')
@@ -386,6 +419,11 @@ class SetupWindow:
         self.prompt_label = ttk.Label(self.prompt, wraplength=590)
         self.prompt_label.pack(anchor='w', pady=(0, 8))
         self.field = ttk.Entry(self.prompt, textvariable=self.prompt_value)
+        self.repeat_label = ttk.Label(self.prompt)
+        self.repeat_field = ttk.Entry(self.prompt, textvariable=self.repeated_password, show='•')
+        self.password_error = ttk.Label(self.prompt, style='Error.TLabel')
+        for variable in (self.prompt_value, self.repeated_password):
+            variable.trace_add('write', lambda *_: self.check_password_pair())
         self.choice = ttk.Combobox(self.prompt, textvariable=self.prompt_value, state='readonly')
         self.note = ttk.Label(outer, wraplength=590)
         self.note.pack(anchor='w', pady=(0, 12))
@@ -427,6 +465,7 @@ class SetupWindow:
         self.language_box.config(state='disabled')
         self.primary.config(command=self.start)
         self.panel_url = None
+        self.uninstall_confirmed = False
         self.cancelled.clear()
         self.note.config(text='')
         self.prompt_label.config(text='')
@@ -458,7 +497,10 @@ class SetupWindow:
         if kind == 'stage':
             pair = STAGES.get(event.get('code'), ('Working…', 'Pracuję…'))
             self.stage.config(text=self.tx(*pair))
-            self.note.config(text=self.tx('Please keep this window open. The first installation can take several minutes.', 'Pozostaw to okno otwarte. Pierwsza instalacja może potrwać kilka minut.'))
+            if event.get('code', '').startswith('UNINSTALL_'):
+                self.note.config(text=self.tx('Plex data, archives and logs will be preserved.', 'Dane Plex, archiwa i logi zostaną zachowane.'))
+            else:
+                self.note.config(text=self.tx('Please keep this window open. The first installation can take several minutes.', 'Pozostaw to okno otwarte. Pierwsza instalacja może potrwać kilka minut.'))
         elif kind in ('prompt', 'ssh-password', 'sudo-password', 'host-key'):
             self.show_prompt(event)
         elif kind == 'uninstalled':
@@ -482,6 +524,7 @@ class SetupWindow:
                 'CONNECTION': ('Could not connect. Check the NAS address and whether SSH is enabled.', 'Nie udało się połączyć. Sprawdź adres NAS i czy usługa SSH jest włączona.'),
                 'DAMAGED_PAYLOAD': ('Installer files could not be verified. Download and extract the ZIP again.', 'Nie udało się zweryfikować plików instalatora. Pobierz i rozpakuj ZIP ponownie.'),
                 'MISSING_PAYLOAD': ('Installer files are missing. Extract the entire package.', 'Brakuje plików instalatora. Rozpakuj całą paczkę.'),
+                'TIMEOUT': ('TrueNAS did not respond in time. Review the app state before retrying.', 'TrueNAS nie odpowiedział w wyznaczonym czasie. Przed ponowieniem sprawdź stan aplikacji.'),
                 'CANCELLED': ('Setup stopped. Check the application in TrueNAS Apps.', 'Instalator zatrzymany. Sprawdź aplikację w TrueNAS Apps.'),
             }
             self.stage.config(text=self.tx('Setup could not finish.', 'Instalacja nie została zakończona.'))
@@ -494,13 +537,33 @@ class SetupWindow:
         self.busy = False
         self.language_box.config(state='readonly')
         self.pending = None
+        self.uninstall_confirmed = False
+        self.close_button.config(state='normal')
+        self.clear_password_pair()
         self.progress.stop()
         self.field.pack_forget()
         self.choice.pack_forget()
         self.prompt_value.set('')
         self.prompt_label.config(text='')
 
+    def clear_password_pair(self):
+        self.repeat_label.pack_forget()
+        self.repeat_field.pack_forget()
+        self.password_error.pack_forget()
+        self.repeated_password.set('')
+
+    def check_password_pair(self):
+        if not self.pending or self.pending.get('input_kind') != 'password-pair':
+            return
+        first, second = self.prompt_value.get(), self.repeated_password.get()
+        matches = bool(first) and first == second and not any(c in first for c in '\r\n\x00')
+        self.primary.config(state='normal' if matches else 'disabled')
+        self.password_error.config(text=self.tx('Passwords do not match.', 'Hasła nie są identyczne.')
+                                   if second and first != second else '')
+
     def show_prompt(self, event):
+        self.pending = None
+        self.clear_password_pair()
         self.pending = event
         self.field.pack_forget()
         self.choice.pack_forget()
@@ -517,6 +580,16 @@ class SetupWindow:
         elif event.get('input_kind') == 'certificate':
             text=self.tx(event.get('message_en',''),event.get('message',''))
             self.primary.config(text=self.tx('Choose public certificate…','Wybierz publiczny certyfikat…'),command=self.choose_certificate)
+        elif event.get('input_kind') == 'password-pair':
+            text = self.tx('New PlexConfigControl panel password', 'Nowe hasło do panelu PlexConfigControl')
+            self.field.config(show='•')
+            self.field.pack(fill='x')
+            self.repeat_label.config(text=self.tx('Repeat password', 'Powtórz hasło'))
+            self.repeat_label.pack(anchor='w', pady=(8, 2))
+            self.repeat_field.pack(fill='x')
+            self.password_error.pack(anchor='w')
+            self.primary.config(state='disabled')
+            self.field.focus_set()
         elif kind == 'host-key':
             text = self.tx('Compare this SSH fingerprint with your TrueNAS server, then confirm.', 'Porównaj ten odcisk klucza SSH z serwerem TrueNAS i potwierdź.') + '\n\n' + event['host'] + '\n' + event['fingerprint']
             self.primary.config(text=self.tx('Trust and connect', 'Zaufaj i połącz'))
@@ -576,10 +649,16 @@ class SetupWindow:
         value = self.prompt_value.get()
         if kind == 'host-key':
             value = 'yes'
+        elif event.get('input_kind') == 'password-pair':
+            if not value or value != self.repeated_password.get():
+                return
         elif kind == 'prompt':
             key = classify_prompt(event)
             if key == 'confirmation':
                 value = event['confirmation']
+                if event.get('input_kind') == 'uninstall':
+                    self.uninstall_confirmed = True
+                    self.close_button.config(state='disabled')
             elif key in ('dataset','action'):
                 self.values[key] = value
                 value = next(index for index, label in event['choices'] if label == value)
@@ -588,6 +667,7 @@ class SetupWindow:
         if any(char in value for char in '\r\n\x00'):
             return
         self.pending = None
+        self.clear_password_pair()
         self.prompt_value.set('')
         self.field.pack_forget()
         self.choice.pack_forget()
@@ -596,7 +676,7 @@ class SetupWindow:
         event['response'].put(value)
 
     def close(self):
-        if self.closing:
+        if self.closing or self.uninstall_confirmed:
             return
         if self.worker_thread is not None and self.worker_thread.is_alive() and not messagebox.askyesno('PlexConfigControl', self.tx('Close setup? Check TrueNAS Apps before starting another installation.', 'Zamknąć instalator? Przed kolejną próbą sprawdź stan w TrueNAS Apps.')):
             return
@@ -631,7 +711,7 @@ def distribution_test(app, expected, image_override=None):
 
         installer.connect = stop_before_network
         installer.test_image = image_override
-        installer.run('192.0.2.10', 'admin', language)
+        installer.run('192.0.2.10', 'admin', language, qualify_images=True)
         received = list(events.queue)
         assert received[0] == {'type': 'stage', 'code': 'VERIFY_PACKAGE'}
         if expected != 'verified':
@@ -646,28 +726,27 @@ def distribution_test(app, expected, image_override=None):
         assert connections == [('192.0.2.10', 'admin')]
         assert received[1] == {'type': 'stage', 'code': 'CONNECT'}
         assert received[-1] == {'type': 'failure', 'error': 'CONNECTION'}
-        # The actual host-side prompt sequence is also exercised in test_setup_protocol.py.
-        for message, secret, answer in (
-            ('Choose an action', False, 'instaluj'),
-            ('New panel password', True, 'fixture-password'),
-            ('Repeat panel password', True, 'fixture-password'),
-        ):
-            response = queue.Queue()
-            event = {'type': 'prompt', 'message': message, 'secret': secret, 'response': response,
-                     'choices': [(answer, 'Install')] if not secret else [], 'confirmation': None}
-            app.show_prompt(event)
-            if secret:
-                assert app.field.cget('show') == '•'
-                app.prompt_value.set(answer)
-            app.primary.invoke()
-            assert response.get_nowait() == answer
+        response = queue.Queue()
+        app.show_prompt({'type':'prompt', 'input_kind':'password-pair', 'secret':True, 'response':response})
+        assert app.field.cget('show') == app.repeat_field.cget('show') == '•'
+        assert app.primary.instate(['disabled'])
+        app.prompt_value.set('fixture-password')
+        app.repeated_password.set('incorrect')
+        assert app.primary.instate(['disabled'])
+        assert app.password_error.cget('text') == app.tx('Passwords do not match.', 'Hasła nie są identyczne.')
+        app.repeated_password.set('fixture-password')
+        app.primary.invoke()
+        assert response.get_nowait() == 'fixture-password'
+        assert not app.prompt_value.get() and not app.repeated_password.get()
         app.handle({'type': 'stage', 'code': 'UPLOAD_IMAGES'})
         assert app.stage.cget('text') == app.tx(*STAGES['UPLOAD_IMAGES'])
         app.handle({'type': 'complete', 'url': 'https://192.0.2.10:8787'})
         assert app.primary.cget('text') == app.tx('Open panel', 'Otwórz panel')
         response = queue.Queue()
         app.show_prompt({'type': 'prompt', 'input_kind': 'uninstall', 'message': 'Review',
-                         'choices': [], 'confirmation': 'REMOVE', 'response': response})
+                         'choices': [], 'confirmation': 'REMOVE', 'response': response, 'inventory': 'owned resource, ' * 100})
+        app.root.update_idletasks()
+        assert app.primary.winfo_viewable() and app.primary.winfo_height() > 1
         assert response.empty()
         assert app.primary.cget('text') == app.tx('Complete Uninstall', 'Kompletna deinstalacja')
         app.primary.invoke()

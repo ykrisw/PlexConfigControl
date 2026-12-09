@@ -45,6 +45,8 @@ class RestoreEndpointTests(unittest.TestCase):
             self.assertEqual(request(endpoint,{'archive':NAME})[0],'409 Conflict')
             self.assertEqual(request('/api/restore/cancel',{})[0],'200 OK')
             with app.operation_store.transaction() as op: self.assertEqual(op.phase,Phase.IDLE)
+            cancelled=[event for event in app.history.list() if event['status']=='CANCELLED']
+            self.assertEqual([(event['kind'],event['archive']) for event in cancelled],[('RESTORE',NAME)])
             (dest/NAME).write_bytes(b'broken')
             code,result=request(endpoint,{'archive':NAME})
             self.assertEqual(code,'422 Unprocessable Entity')

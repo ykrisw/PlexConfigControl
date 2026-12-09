@@ -53,8 +53,8 @@ def build(output, images_manifest):
             bundle = output / 'PlexConfigControl Setup.app'
             info = bundle / 'Contents/Info.plist'
             data = plistlib.loads(info.read_bytes())
-            data.update(CFBundleVersion='1.6.6', CFBundleShortVersionString='1.6.6',
-                        CFBundleGetInfoString='PlexConfigControl 1.6.6 TrueNAS Scale Preview 1')
+            data.update(CFBundleVersion='1.6.7', CFBundleShortVersionString='1.6.7',
+                        CFBundleGetInfoString='PlexConfigControl 1.6.7 TrueNAS Scale Preview 2')
             info.write_bytes(plistlib.dumps(data))
             shutil.copyfile(image, bundle / 'Contents/Resources' / IMAGE_ARCHIVE)
             subprocess.run(['codesign', '--force', '--deep', '--sign', '-', str(bundle)], check=True)

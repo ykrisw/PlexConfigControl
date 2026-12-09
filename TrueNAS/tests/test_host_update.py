@@ -146,7 +146,10 @@ class HostUpdateTests(unittest.TestCase):
         self.assert_final_metadata(metadata, versions)
 
     def test_164_to_current_preview_registers_matching_metadata(self):
-        self.assert_preview_upgrade('1.6.4', '1.6.6-rc.1')
+        self.assert_preview_upgrade('1.6.4', '1.6.7-rc.2')
+
+    def test_166_preview1_to_167_preview2(self):
+        self.assert_preview_upgrade('1.6.6-rc.1', '1.6.7-rc.2')
 
     def test_preview1_to_preview2_registers_matching_metadata(self):
         self.assert_preview_upgrade('1.6.5-rc.1', '1.6.5-rc.2')
