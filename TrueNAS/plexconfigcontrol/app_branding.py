@@ -14,7 +14,10 @@ LOGO = Path(__file__).with_name('static') / 'pcc-logo.svg'
 
 
 def _prepare_version(path, previous, icon):
-    preview_upgrade = previous == '1.6.4-rc.1' and VERSION == '1.6.4'
+    preview_upgrade = (previous, VERSION) in (('1.6.4-rc.1', '1.6.4'), ('1.6.5-rc.1', '1.6.5-rc.2'),
+                                              ('1.6.5-rc.1', '1.6.5-rc.3'), ('1.6.5-rc.2', '1.6.5-rc.3'),
+                                              ('1.6.5-rc.1', '1.6.6-rc.1'), ('1.6.5-rc.2', '1.6.6-rc.1'),
+                                              ('1.6.5-rc.3', '1.6.6-rc.1'))
     if not isinstance(previous, str) or (
             previous != VERSION and not preview_upgrade and not re.fullmatch(r'\d+(?:\.\d+){1,3}', previous)):
         raise ValueError('Unexpected custom application version')

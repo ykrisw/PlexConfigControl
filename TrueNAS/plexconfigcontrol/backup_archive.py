@@ -45,7 +45,9 @@ def compare_contents(snapshot_directory, archive_path, *, total_bytes=None, prog
     """Compare complete regular file coverage and byte contents to snapshot."""
     snapshot=Path(snapshot_directory)
     expected=set()
-    for directory,dirs,files in os.walk(snapshot,followlinks=False):
+    def unreadable(error):
+        raise BackupArchiveError('Snapshot inventory could not be read') from error
+    for directory,dirs,files in os.walk(snapshot,followlinks=False,onerror=unreadable):
         for name in dirs:
             if (Path(directory)/name).is_symlink():
                 raise BackupArchiveError('Directory symlinks unsupported')

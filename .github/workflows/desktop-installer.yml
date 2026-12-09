@@ -1,7 +1,7 @@
-name: Native desktop installer
+name: PlexConfigControl 1.6.6 TrueNAS Scale Preview 1
 on:
   push:
-    branches: [main]
+    branches: [qualification/truenas-1.6.6-preview1]
   workflow_dispatch:
 defaults:
   run:
@@ -9,6 +9,26 @@ defaults:
 permissions:
   contents: read
 jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate privileged journal and deletion in the runner fixture
+        run: sudo env PYTHONPATH=. python3 -m unittest discover -s tests -p test_host_ownership.py -v
+      - name: Build a paired x86-64 payload from this commit
+        run: python -m plexconfigcontrol.image_bundle build images "$GITHUB_SHA"
+      - name: Verify offline import without affecting an unrelated Docker project
+        run: PYTHONPATH=. python tests/shared_docker_import.py images
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-image-input
+          path: TrueNAS/images/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
   backup-layout:
     if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'rename-only:') && !startsWith(github.event.head_commit.message, 'publish-only:') && !startsWith(github.event.head_commit.message, 'qnap-only:'))
     runs-on: ubuntu-22.04
@@ -44,17 +64,18 @@ jobs:
           path: TrueNAS/dist/browser-screenshots/
           retention-days: 7
   build:
+    needs: images
     if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'rename-only:') && !startsWith(github.event.head_commit.message, 'publish-only:') && !startsWith(github.event.head_commit.message, 'qnap-only:'))
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            platform: windows
+            platform: Windows
           - os: ubuntu-22.04
-            platform: linux
+            platform: Linux
           - os: macos-15
-            platform: macos-arm64
+            platform: macOS
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -72,19 +93,23 @@ jobs:
           python -m unittest discover -s tests -p test_desktop_setup.py
           python -m unittest discover -s tests -p test_desktop_pty.py
           python -m unittest discover -s tests -p test_release_metadata.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-image-input
+          path: TrueNAS/images
       - name: Build native installer
-        run: python deploy/desktop/build.py dist
+        run: python deploy/desktop/build.py dist --images-manifest images/images.json
       - name: Check graphical wizard on Linux
-        if: matrix.platform == 'linux'
+        if: matrix.platform == 'Linux'
         run: xvfb-run -a './dist/PlexConfigControl Setup' --self-test
       - name: Check graphical wizard on Windows
-        if: matrix.platform == 'windows'
+        if: matrix.platform == 'Windows'
         shell: pwsh
         run: |
           $process = Start-Process -FilePath './dist/PlexConfigControl Setup.exe' -ArgumentList '--self-test' -PassThru -Wait
           if ($process.ExitCode -ne 0) { throw "Desktop self-test failed with $($process.ExitCode)" }
       - name: Check graphical wizard on macOS
-        if: startsWith(matrix.platform, 'macos')
+        if: matrix.platform == 'macOS'
         run: |
           './dist/PlexConfigControl Setup.app/Contents/MacOS/PlexConfigControl Setup' --self-test
       - name: Archive executable permissions
@@ -98,7 +123,39 @@ jobs:
           retention-days: 14
   package:
     needs: [build, backup-layout]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macOS, Windows, Linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: TrueNAS/artifacts
+      - name: Package the independent native installer
+        run: python deploy/desktop/package.py artifacts/${{ matrix.platform }}.tar.gz release ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truenas-166-preview1-input-${{ matrix.platform }}
+          path: TrueNAS/release/*
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+  native-distribution:
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, platform: Linux}
+          - {os: windows-latest, platform: Windows}
+          - {os: macos-15, platform: macOS}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,21 +165,14 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: desktop-*
-          path: TrueNAS/artifacts
-          merge-multiple: true
-      - name: Package all platforms in one ZIP
-        run: |
-          python deploy/desktop/package.py artifacts release
-          python - <<'PY'
-          from zipfile import ZipFile
-          with ZipFile("release/PlexConfigControl_TrueNAS_x86-64v1.6.4.zip") as archive:
-              assert archive.read("BUILD-INFO.txt").decode().startswith("PlexConfigControl 1.6.4\n")
-          print("TrueNAS 1.6.4 installer metadata: OK")
-          PY
+          name: truenas-166-preview1-input-${{ matrix.platform }}
+          path: TrueNAS/download
+      - name: Launch the independent installer from its downloaded ZIP
+        run: python tests/desktop_distribution_e2e.py download/PlexConfigControl_TrueNAS_v1.6.6_${{ matrix.platform }}_PREVIEW1.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: PlexConfigControl-Desktop-PL-EN
-          path: TrueNAS/release/*
+          name: PlexConfigControl-TrueNAS-1.6.6-${{ matrix.platform }}-PREVIEW1
+          path: TrueNAS/download/*
           compression-level: 0
           retention-days: 30
+          if-no-files-found: error

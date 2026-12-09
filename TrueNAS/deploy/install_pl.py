@@ -14,6 +14,7 @@ import ssl
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -587,14 +588,17 @@ def settings(client, args, private, *, staging=None):
     if replacing:
         # In a fresh installation old preparation is disposable, not a source
         # of settings, identity, keys, or HTTPS trust.
+        if getattr(args, 'ownership', None):
+            raise InstallError('Existing PCC-like accounts or private files require administrator review')
         verified_preparation(client, files, records)
     desktop_section(getattr(args, "desktop", False), "USTAW HASŁO DO PANELU", color=33)
     encoded = ask_password_verifier()
 
-    action = "utworzyć konto techniczne i zainstalować aplikację" if args.krok == "instaluj" else "utworzyć konto techniczne i pliki"
-    confirmation = "tak"
-    if input(f"Wpisz {confirmation}, aby {action}: ").strip().lower() != confirmation:
-        raise ValueError("Przygotowanie anulowane.")
+    if replacing or not getattr(args, 'gui', False):
+        action = "utworzyć konto techniczne i zainstalować aplikację" if args.krok == "instaluj" else "utworzyć konto techniczne i pliki"
+        confirmation = "tak"
+        if input(f"Wpisz {confirmation}, aby {action}: ").strip().lower() != confirmation:
+            raise ValueError("Przygotowanie anulowane.")
 
     if replacing:
         reset_previous_preparation(client, private, files, records)
@@ -603,10 +607,21 @@ def settings(client, args, private, *, staging=None):
         private.rmdir()
     require_fresh_app(client)
     check_previous_preparation(client, private)
+    ownership = getattr(args, 'ownership', None)
+    if ownership:
+        if args.krok == 'instaluj':
+            from plexconfigcontrol.image_bundle import verify_delivery
+            verify_delivery()
+        ownership.begin()
+        os.environ['PCC_INSTANCE'] = ownership.instance
     destination = staging or private
     if staging is None:
         private.mkdir(mode=0o700, exist_ok=True)
         private_directory(private)
+        if ownership:
+            info = private.lstat()
+            ownership.record.update(private_created=str(private), private_directory_id=[info.st_dev, info.st_ino])
+            ownership.save()
     ca = destination / "truenas-ca.pem"
     key, verifier, config = (destination / name for name in PREPARATION_FILES)
     values["panel"]["verifier_file"] = str(verifier)
@@ -616,17 +631,32 @@ def settings(client, args, private, *, staging=None):
     elif ca.read_text()!=pem:
         from plexconfigcontrol.connection_repair import _replace
         _replace(ca,pem)
-    group_id = client.call("group.create", {"name": APP, "smb": False})
-    group = client.call("group.query", [["name", "=", APP]], {"get": True})
-    client.call("privilege.create", {"name": APP, "local_groups": [group["gid"]],
-                                     "roles": ROLES, "web_shell": False})
-    client.call("user.create", {"username": APP, "full_name": "PlexConfigControl",
-                                "group_create": False, "group": group_id, "password_disabled": True,
-                                "smb": False, "home": "/var/empty", "shell": "/usr/sbin/nologin"})
-    result = client.call("api_key.create", {"name": APP, "username": APP})
-    save(key, result["key"] + "\n", owner=568)
-    save(verifier, encoded + "\n", owner=568)
-    save(config, json.dumps(values, indent=2, ensure_ascii=False) + "\n")
+    def create(kind, fields):
+        if ownership:
+            return ownership.create(client, kind, fields)
+        return client.call(f'{kind}.create', fields)
+
+    if ownership and staging is None:
+        ownership.own_file(ca)
+    name = f'{APP}-{ownership.instance[:10]}' if ownership else APP
+    group_id = create('group', {"name": name, "smb": False})
+    group = client.call("group.query", [["name", "=", name]], {"get": True})
+    create('privilege', {"name": name, "local_groups": [group["gid"]],
+                         "roles": ROLES, "web_shell": False})
+    full_name = f'PlexConfigControl {ownership.instance}' if ownership else 'PlexConfigControl'
+    create('user', {"username": APP, "full_name": full_name, "group_create": False, "group": group_id,
+                     "password_disabled": True, "smb": False, "home": "/var/empty", "shell": "/usr/sbin/nologin"})
+    result = create('api_key', {"name": name, "username": APP})
+    for path, content, owner in (
+        (key, result["key"] + "\n", 568), (verifier, encoded + "\n", 568),
+        (config, json.dumps(values, indent=2, ensure_ascii=False) + "\n", 0),
+    ):
+        if path == config:
+            save(path, content)
+        else:
+            save(path, content, owner=owner)
+        if ownership and staging is None:
+            ownership.own_file(path)
     print(f"Ustawienia instalatora gotowe. Plik {config}")
     return config
 
@@ -734,13 +764,14 @@ def review_resume(client, private):
 
 
 
-def cleanup_stale_gui_payloads(base=Path("/var/tmp"), proc=Path("/proc")):
+def cleanup_stale_gui_payloads(base=Path("/var/tmp"), proc=Path("/proc"), *, minimum_age=900):
     """Remove only abandoned PCC GUI uploads; never touch archives or state.
 
     The active process is identified through procfs. Ambiguous/inaccessible
     process information means skip deletion, not assume the payload is idle.
     """
     removed = 0
+    cutoff = time.time() - minimum_age
     for work in base.glob("pcc-gui.*"):
         if not re.fullmatch(r"pcc-gui\.[A-Za-z0-9]{8}", work.name):
             continue
@@ -748,7 +779,9 @@ def cleanup_stale_gui_payloads(base=Path("/var/tmp"), proc=Path("/proc")):
             info = work.lstat()
             if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700:
                 continue
-            if {p.name for p in work.iterdir()} != {"setup.py"}:
+            names = {p.name for p in work.iterdir()}
+            image = work / "PlexConfigControl-images.tar.gz"
+            if names not in ({"setup.py"}, {"setup.py", image.name}):
                 continue
             script = work / "setup.py"
             si = script.lstat()
@@ -762,6 +795,14 @@ def cleanup_stale_gui_payloads(base=Path("/var/tmp"), proc=Path("/proc")):
                 if not payload.read(256).startswith(
                         b"#!/usr/bin/env python3\n# PlexConfigControl installer for TrueNAS x86-64.\n"):
                     continue
+            if image.name in names:
+                image_info = image.lstat()
+                if (not stat.S_ISREG(image_info.st_mode) or image_info.st_uid != info.st_uid
+                        or stat.S_IMODE(image_info.st_mode) != 0o600 or image_info.st_nlink != 1):
+                    continue
+            # A different SSH session can be uploading before its wrapper starts.
+            if max(info.st_mtime, si.st_mtime, image_info.st_mtime if image.name in names else 0) > cutoff:
+                continue
             needle = str(work).encode()
             busy = False
             for process in proc.iterdir():
@@ -782,6 +823,7 @@ def cleanup_stale_gui_payloads(base=Path("/var/tmp"), proc=Path("/proc")):
                     break
             if busy:
                 continue
+            image.unlink(missing_ok=True)
             script.unlink()
             work.rmdir()
             removed += 1
@@ -792,7 +834,7 @@ def cleanup_stale_gui_payloads(base=Path("/var/tmp"), proc=Path("/proc")):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("krok", nargs="?", default="instaluj", choices=("sprawdz", "certyfikat", "ustawienia", "instaluj", "aktualizuj", "napraw-polaczenie"))
+    parser.add_argument("krok", nargs="?", default="instaluj", choices=("sprawdz", "certyfikat", "ustawienia", "instaluj", "aktualizuj", "napraw-polaczenie", "odinstaluj"))
     parser.add_argument("--ip", type=ipaddress.IPv4Address)
     parser.add_argument("--api-host", help="Nazwa DNS w istniejącym certyfikacie HTTPS TrueNAS.")
     parser.add_argument("--ca", type=Path, help="Publiczny plik PEM zaufanej CA TrueNAS.")
@@ -826,9 +868,20 @@ def main():
         parser.exit(1, "Uruchom kreator w Shell TrueNAS. Brakuje klienta API TrueNAS.\n")
     try:
         if args.wznow:
-            return deploy(args.wznow)
+            from plexconfigcontrol.host_ownership import Ownership, maintenance_lock
+            with maintenance_lock():
+                journal = Ownership.open(LocalMiddleware())
+                if journal.record is None or journal.record['pending_create'] or journal.record['stage'] != 'installing':
+                    raise InstallError('Complete the ownership review before resuming this installation')
+                if str(args.wznow) not in journal.record['private']:
+                    raise InstallError('The settings file is not recorded for this installation')
+                from plexconfigcontrol.host_uninstall import private_plan
+                if args.wznow not in private_plan(journal.record):
+                    raise InstallError('The recorded settings file is missing')
+                os.environ['PCC_INSTANCE'] = journal.instance
+                return deploy(args.wznow)
         automatic = args.krok == "instaluj" and not any((
-            args.ip, args.api_host, args.ca, args.prywatny, args.archiwa, args.folder, args.port,
+            args.ip, args.api_host if not args.desktop else None, args.ca, args.prywatny, args.archiwa, args.folder, args.port,
             args.prefiks != "PlexConfig",
         ))
         installed = False
@@ -837,15 +890,21 @@ def main():
                 installed = installed_app_exists(client)
             desktop_section(args.desktop, "PlexConfigControl  /  Wybór działania")
             if args.desktop:
-                if installed and args.gui:
+                if args.gui:
                     from plexconfigcontrol.setup_protocol import choose_action as choose_gui_action
-                    args.krok=choose_gui_action(PROMPT_LANGUAGE)
+                    args.krok = choose_gui_action(PROMPT_LANGUAGE, installed=installed)
                 else:args.krok = "aktualizuj" if installed else "instaluj"
             else:
                 args.krok = choose_action(installed)
+        if args.krok == 'odinstaluj':
+            from plexconfigcontrol.host_uninstall import uninstall
+            with Client() as client:
+                uninstall(LocalMiddleware(), client)
+            return 0
         if args.krok == "napraw-polaczenie":
             from plexconfigcontrol.connection_repair import repair_connection
-            repair_connection(LocalMiddleware(),client,verified_ca,args.ca)
+            with Client() as client:
+                repair_connection(LocalMiddleware(), client, verified_ca, args.ca)
             return
         if args.krok == "aktualizuj" or (installed and args.krok == "sprawdz"):
             from plexconfigcontrol.host_update import run_update
@@ -863,63 +922,69 @@ def main():
             if input("Wpisz tak, aby wznowić instalację z tych ustawień: ").strip().lower() != "tak":
                 raise ValueError("Przygotowanie anulowane.")
             return deploy(config, confirmed=True, desktop=args.desktop)
-        needs_dataset = args.krok != "certyfikat" and args.archiwa is None
-        if args.ip is None or needs_dataset:
-            with Client() as client:
-                addresses = local_ipv4_addresses(client) if args.ip is None else []
-                choices = available_archive_datasets(client) if needs_dataset else []
-        desktop_section(args.desktop, "1 / 3  Serwer i miejsce na kopie")
-        if args.ip is None:
-            args.ip = ssh_server_address(args.ssh_connection, addresses) if args.desktop else None
+        from plexconfigcontrol.host_ownership import Ownership, maintenance_lock
+        with maintenance_lock():
+            if args.krok in ('instaluj', 'ustawienia') or (automatic and args.krok == 'sprawdz'):
+                args.ownership = Ownership.open(LocalMiddleware())
+                if args.ownership.record is not None:
+                    raise InstallError('Complete Uninstall or review the previous installation before reinstalling')
+            needs_dataset = args.krok != "certyfikat" and args.archiwa is None
+            if args.ip is None or needs_dataset:
+                with Client() as client:
+                    addresses = local_ipv4_addresses(client) if args.ip is None else []
+                    choices = available_archive_datasets(client) if needs_dataset else []
+            desktop_section(args.desktop, "1 / 3  Serwer i miejsce na kopie")
             if args.ip is None:
-                args.ip = ask_ipv4_address(addresses)
-            else:
-                print(f"Adres TrueNAS z połączenia SSH: {args.ip}")
-        if needs_dataset:
-            args.archiwa = ask_archive_parent(choices)
-        if args.krok != "certyfikat":
-            args.archiwa = archive_parent(args.archiwa)
-            if args.folder is None:
-                args.folder = ask_archive_folder(args.archiwa)
-            if args.port is None:
-                args.port = 8787 if args.desktop and panel_port_available(args.ip, 8787) else ask_panel_port(args.ip)
-            if not 1024 <= args.port <= 65535:
-                raise ValueError("Podaj port od 1024 do 65535.")
-            args.prywatny = args.prywatny or Path(*args.archiwa.parts[:3]) / "PCC-Private"
-            print(f"Wybrany folder kopii: {args.archiwa / args.folder}", flush=True)
-        elif args.prywatny is None:
-            args.prywatny = Path(input("Prywatny katalog poza SMB (np. /mnt/Pula/PCC-Private): ").strip())
-        desktop_section(args.desktop, "2 / 3  Sprawdzenie ustawień")
-        with Client() as client:
-            check_host(client, args.ip)
-            private = private_directory(args.prywatny)
-            if args.krok == "certyfikat":
-                private.mkdir(mode=0o700, exist_ok=True)
-                private_directory(private)
-                certificate(client, args.ip, private)
-            elif args.krok == "sprawdz":
-                preflight(client, args, private)
-                print("Sprawdzono wymagania lokalne. Budowa obrazów i połączenie workera zostaną sprawdzone przy instalacji.")
-                if not automatic or input("Naciśnij Enter, aby zakończyć, lub wpisz 1, aby przejść do instalacji: ").strip() != "1":
-                    return
-                args.krok = "instaluj"
-                config = settings(client, args, private)
-            elif args.desktop and args.krok == "instaluj":
-                with TemporaryDirectory(prefix="pcc-install-", dir="/run") as temporary:
-                    config = settings(client, args, private, staging=Path(temporary))
-                    desktop_section(True, "3 / 3  Instalacja PlexConfigControl")
-                    result = deploy(config, confirmed=True, desktop=True, managed_private=True)
+                args.ip = ssh_server_address(args.ssh_connection, addresses) if args.desktop else None
+                if args.ip is None:
+                    args.ip = ask_ipv4_address(addresses)
+                else:
+                    print(f"Adres TrueNAS z połączenia SSH: {args.ip}")
+            if needs_dataset:
+                args.archiwa = ask_archive_parent(choices)
+            if args.krok != "certyfikat":
+                args.archiwa = archive_parent(args.archiwa)
+                if args.folder is None:
+                    args.folder = ask_archive_folder(args.archiwa)
+                if args.port is None:
+                    args.port = 8787 if args.desktop and panel_port_available(args.ip, 8787) else ask_panel_port(args.ip)
+                if not 1024 <= args.port <= 65535:
+                    raise ValueError("Podaj port od 1024 do 65535.")
+                args.prywatny = args.prywatny or Path(*args.archiwa.parts[:3]) / "PCC-Private"
+                print(f"Wybrany folder kopii: {args.archiwa / args.folder}", flush=True)
+            elif args.prywatny is None:
+                args.prywatny = Path(input("Prywatny katalog poza SMB (np. /mnt/Pula/PCC-Private): ").strip())
+            desktop_section(args.desktop, "2 / 3  Sprawdzenie ustawień")
+            with Client() as client:
+                check_host(client, args.ip)
+                private = private_directory(args.prywatny)
+                if args.krok == "certyfikat":
+                    private.mkdir(mode=0o700, exist_ok=True)
+                    private_directory(private)
+                    certificate(client, args.ip, private)
+                elif args.krok == "sprawdz":
+                    preflight(client, args, private)
+                    print("Sprawdzono wymagania lokalne. Budowa obrazów i połączenie workera zostaną sprawdzone przy instalacji.")
+                    if not automatic or input("Naciśnij Enter, aby zakończyć, lub wpisz 1, aby przejść do instalacji: ").strip() != "1":
+                        return
+                    args.krok = "instaluj"
+                    config = settings(client, args, private)
+                elif args.desktop and args.krok == "instaluj":
+                    with TemporaryDirectory(prefix="pcc-install-", dir="/run") as temporary:
+                        config = settings(client, args, private, staging=Path(temporary))
+                        desktop_section(True, "3 / 3  Instalacja PlexConfigControl")
+                        result = deploy(config, confirmed=True, desktop=True, managed_private=True)
+                    if result == 0:
+                        desktop_section(True, "Instalacja zakończona")
+                    return result
+                else:
+                    config = settings(client, args, private)
+            if args.krok == "instaluj":
+                desktop_section(args.desktop, "3 / 3  Instalacja PlexConfigControl")
+                result = deploy(config, confirmed=True, desktop=args.desktop)
                 if result == 0:
-                    desktop_section(True, "Instalacja zakończona")
+                    desktop_section(args.desktop, "Instalacja zakończona")
                 return result
-            else:
-                config = settings(client, args, private)
-        if args.krok == "instaluj":
-            desktop_section(args.desktop, "3 / 3  Instalacja PlexConfigControl")
-            result = deploy(config, confirmed=True, desktop=args.desktop)
-            if result == 0:
-                desktop_section(args.desktop, "Instalacja zakończona")
-            return result
     except RenameRequired:
         parser.exit(1, "Wybrany folder kopii już istnieje. Podaj inną nazwę folderu.\n")
     except StorageDiscoveryError as error:

@@ -4,6 +4,8 @@ Trusted deployment supplies fixed Backup/Restore factories, scoped API and paths
 The restricted runtime does not construct this class. A non-daemon thread holds
 the operation lock from admission through coordinator reporting/journal completion.
 """
+import os
+import stat
 import threading
 from contextlib import contextmanager
 from pathlib import Path
@@ -214,6 +216,82 @@ class ExecutionWorker:
                 with self._lifecycle:
                     self._threads.discard(threading.current_thread())
 
+    def recovery_status(self):
+        from .history import History
+        from .recovery import Recovery
+        return Recovery(self.api, self.store, History(self.state), self.state, self.dataset).inspect()
+
+    def _recover_interrupted_backup(self):
+        # Only execution-owner startup enters this path. The panel never
+        # supplies a snapshot name, dataset, path or deletion command.
+        with operation_lock(self.state):
+            with self.store.transaction() as operation:
+                request_id = operation.execution_request_id
+                snapshot = operation.snapshot_id
+                phase = operation.phase
+                outcome = operation.outcome or {}
+                kind = operation.kind
+            if kind != 'BACKUP' or outcome.get('code') != 'BACKUP_INTERRUPTED' or not request_id:
+                return
+            receipt = self.journal.status(request_id)
+            if not receipt or receipt['state'] != 'RECOVERY_REQUIRED' or receipt['kind'] != 'BACKUP':
+                return
+            if phase not in (Phase.RECOVERY_REQUIRED, Phase.FAILED) or pending(self.state):
+                return
+            archive = outcome.get('archive')
+            if not archive or Path(archive).name != archive or (self.destination / archive).exists() or (self.destination / archive).is_symlink():
+                return
+            if self.verify_archive_storage is None:
+                return
+            self.verify_archive_storage()
+            snapshots = Snapshots(self.api, self.store, self.dataset)
+            workspace = None
+            if snapshot:
+                snapshots._check(snapshot)
+                prefix = self.dataset + '@pcc-backup-'
+                if not snapshot.startswith(prefix) or phase != Phase.RECOVERY_REQUIRED:
+                    return
+                workspace = self.state / ('backup-' + snapshot[len(prefix):])
+            for path in self.state.iterdir():
+                if path.name.startswith(('backup-', 'restore-')) and path != workspace:
+                    return
+            if workspace is not None:
+                self._remove_interrupted_workspace(workspace)
+                snapshots.remove(verify_creation=True)
+            progress = Progress(self.state)
+            if (progress.read() or {}).get('operation') == 'BACKUP':
+                progress.resolve_cleanup()
+            with self.store.transaction() as operation:
+                operation.phase = Phase.FAILED
+        # If interrupted between the phase change and the journal update,
+        # the identical request can still be finalized on the next startup.
+        self.journal.resolve_interrupted(request_id, confirmed=True)
+
+    @staticmethod
+    def _remove_interrupted_workspace(workspace):
+        try:
+            fd = os.open(workspace, os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return
+        try:
+            info = os.fstat(fd)
+            if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise OperationDenied('Interrupted Backup workspace ownership could not be confirmed')
+            names = set(os.listdir(fd))
+            if names not in (set(), {'archive.tar.gz'}):
+                raise OperationDenied('Interrupted Backup workspace contains unverified files')
+            if names:
+                archive = os.stat('archive.tar.gz', dir_fd=fd, follow_symlinks=False)
+                if not stat.S_ISREG(archive.st_mode) or archive.st_uid != info.st_uid or archive.st_nlink != 1:
+                    raise OperationDenied('Interrupted Backup archive ownership could not be confirmed')
+                os.unlink('archive.tar.gz', dir_fd=fd)
+            current = workspace.lstat()
+            if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+                raise OperationDenied('Interrupted Backup workspace changed')
+            workspace.rmdir()
+        finally:
+            os.close(fd)
+
     def reconcile_startup(self):
         # Explicit execution-owner startup only; never auto-replay a queued job.
         from .startup import reconcile_startup
@@ -223,6 +301,12 @@ class ExecutionWorker:
                 raise OperationBusy('Execution owner still has live work')
             coordinator = reconcile_startup(self.store,Progress(self.state),History(self.state),self.state)
             requests = self.journal.reconcile_startup()
+            try:
+                self._recover_interrupted_backup()
+            except Exception:
+                # Keep both durable records for safe retry. Never log an
+                # arbitrary API message or block service startup.
+                print('PCC: interrupted Backup recovery requires verification; restart after correcting storage or API access.', flush=True)
         return {'coordinator':coordinator,'requests':requests}
 
     def close(self):

@@ -8,7 +8,7 @@ const validArchive=row=>row&&typeof row.name==='string'&&archiveName.test(row.na
 
 export function createBackupController(client,render,{schedule=setTimeout,cancel=clearTimeout,makeId}={}){
   let entries=[],selected=new Set(),available=false,loading=false,busy=false,disposed=false,timer,refreshing;
-  let plexError=null;
+  let plexError=null, operationUnavailable=false;
   let capabilities={},operation=null,plan=null,plex='UNKNOWN',error='',notice='';
   let manualCheck='';
   const lifecycle=new AbortController();
@@ -20,7 +20,7 @@ export function createBackupController(client,render,{schedule=setTimeout,cancel
   function canDelete(){return executionFree()&&available&&capabilities.archive_delete===true&&operation&&
     ['IDLE','SUCCESS','FAILED'].includes(operation.operation?.phase)&&!operation.operation.snapshot_id&&operation.publication?.status==='NONE';}
   function emit(){if(!disposed)render({entries:entries.map(row=>({...row})),selected:[...selected],available,loading,busy,plex,plexError,error,notice,
-    operation:operation?structuredClone(operation):null,submission:submission.view(),manualCheck,canCreate:Boolean(canCreate()),creationEnabled:capabilities.backup_create===true,overwriteEnabled:capabilities.backup_overwrite===true,canDelete:Boolean(canDelete()),deletionEnabled:capabilities.archive_delete===true,plan:plan?structuredClone(plan):null});}
+    operation:operation?structuredClone(operation):null,operationUnavailable,submission:submission.view(),manualCheck,canCreate:Boolean(canCreate()),creationEnabled:capabilities.backup_create===true,overwriteEnabled:capabilities.backup_overwrite===true,canDelete:Boolean(canDelete()),deletionEnabled:capabilities.archive_delete===true,plan:plan?structuredClone(plan):null});}
   function refresh(fresh=false){
     if(disposed||busy)return Promise.resolve(false);
     if(fresh&&refreshing)return refreshing.then(()=>refresh());
@@ -38,6 +38,7 @@ export function createBackupController(client,render,{schedule=setTimeout,cancel
     plexError=status.status==='fulfilled'?status.value?.error_code:null;
     capabilities=caps.status==='fulfilled'&&caps.value&&typeof caps.value==='object'?caps.value:{};
     operation=op.status==='fulfilled'?op.value:null;
+    operationUnavailable=!operation||operation.available===false;
     if(archives.status==='fulfilled'&&Array.isArray(archives.value)&&archives.value.every(validArchive)){
       const next=archives.value;
       selected=new Set([...selected].filter(name=>{

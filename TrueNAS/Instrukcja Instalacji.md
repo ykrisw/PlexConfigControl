@@ -1,21 +1,21 @@
-# PlexConfigControl 1.0.5 — instalacja
+# PlexConfigControl 1.6.6 TrueNAS Scale Preview 1 — instalacja
 
-Rozpakuj ZIP i otwórz instalator odpowiedni dla Twojego komputera.
+Rozpakuj cały ZIP, pozostaw rozpakowane elementy razem i otwórz instalator odpowiedni dla swojego komputera. Nie trzeba rozpakowywać żadnych dodatkowych plików.
 
 | Komputer | Uruchom |
 |---|---|
 | macOS, Apple Silicon (M1 lub nowszy) | `PlexConfigControl Setup.app` |
-| Windows 10/11, 64-bit | `Windows/PlexConfigControl Setup.exe` |
-| Ubuntu 22.04+, Mint 21+, Debian 12+, 64-bit z pulpitem | `Linux/PlexConfigControl Setup` |
+| Windows 10/11, 64-bit | `PlexConfigControl Setup.exe` |
+| Ubuntu 22.04+, Mint 21+, Debian 12+, 64-bit z pulpitem | `PlexConfigControl Setup` |
 
 1. Wybierz **Polski** w oknie instalatora.
 2. Wpisz adres TrueNAS i nazwę użytkownika z uprawnieniami administratora.
 3. Kliknij **Połącz**. Klucz SSH jest opcjonalny. Jeśli potrzeba hasła konta
    TrueNAS, instalator zapyta o nie w maskowanym polu. Przy pierwszym połączeniu
    porównaj odcisk klucza SSH z serwerem, zanim go zatwierdzisz.
-4. Przy nowej instalacji wybierz miejsce na kopie i nazwę folderu. Wpisz
+4. Przy nowej instalacji wybierz **Zainstaluj aplikację**, a potem miejsce na kopie i nazwę folderu. Wpisz
    i powtórz własne hasło do panelu PlexConfigControl.
-5. Zatwierdź podsumowanie. Okno pokaże bieżący etap i ruchomy pasek pracy.
+5. Instalacja jest automatycznie kontynuowana, gdy oba hasła są zgodne i spełniają wymagania. Okno pokaże bieżący etap i ruchomy pasek pracy.
    Pierwsza instalacja może potrwać kilka minut.
 6. Po zakończeniu kliknij **Otwórz panel**.
 
@@ -42,8 +42,8 @@ Pakiety nie mają podpisu wydawcy. System komputera może wymagać zatwierdzenia
 uruchomienia konkretnego pobranego instalatora. Na Linuksie plik wykonywalny
 musi zachować uprawnienie do uruchamiania po rozpakowaniu ZIP-a.
 
-Instalacja wymaga poprawnego certyfikatu HTTPS API TrueNAS oraz połączenia
-NAS z rejestrami obrazów i repozytoriami pakietów. Aktualizacja wymaga
+Instalacja wymaga poprawnego certyfikatu HTTPS API TrueNAS. Obrazy PCC
+są dołączone do pakietu i sprawdzane przez instalator. Aktualizacja wymaga
 zgodnego obrazu Plexa z wersją, dla której zainstalowano PlexConfigControl.
 Sprawdzono działanie na TrueNAS 25.10.8. Nowsze wersje wymagają osobnego
 potwierdzenia zgodności.
@@ -57,8 +57,14 @@ Licencja MIT. https://github.com/ykrisw/PlexConfigControl
 
 Zwykła instalacja nie wymaga szukania pliku CA. Po uwierzytelnieniu serwera przez SSH kreator odczytuje publiczny certyfikat HTTPS skonfigurowany w TrueNAS. Może rozpoznać podpisującą CA w publicznych certyfikatach systemowych komputera. Obce certyfikaty nie stają się zaufane: łańcuch wystawcy musi kryptograficznie pasować do certyfikatu NAS-a odczytanego przez SSH. Gdy wystawca nie jest dostępny, kreator może zaufać temu konkretnemu certyfikatowi. Ręczny wybór publicznego pliku PEM jest wariantem awaryjnym. Klucz prywatny nie jest potrzebny.
 
-Dla istniejącej aplikacji uruchom Setup i wybierz **Aktualizuj aplikację**, aby wgrać 1.6.4. Można zaktualizować także starą aplikację zatrzymaną lub niekończącą startu, jeśli pozwalają na to jej lokalne zapisy operacji. Następnie wybierz **Napraw połączenie**, jeśli zmienił się certyfikat lub CA API. Kreator potwierdzi certyfikat przez SSH, zmieni wyłącznie publiczny plik zaufania PCC i uruchomi PCC ponownie. Zachowuje ustawienia, klucze API, dane Plexa, archiwa i logi. Naprawa zaufania nie przerywa aktywnego zapisu; wcześniejsze zapisy odzyskiwania i migawki pozostają do sprawdzenia po odzyskaniu połączenia.
+Dla istniejącej aplikacji uruchom Setup i wybierz **Aktualizuj aplikację**, aby wgrać 1.6.6 TrueNAS Scale Preview 1. Można zaktualizować także starą aplikację zatrzymaną lub niekończącą startu, jeśli pozwalają na to jej lokalne zapisy operacji. Następnie wybierz **Napraw połączenie**, jeśli zmienił się certyfikat lub CA API. Kreator potwierdzi certyfikat przez SSH, zmieni wyłącznie publiczny plik zaufania PCC i uruchomi PCC ponownie. Zachowuje ustawienia, klucze API, dane Plexa, archiwa i logi. Naprawa zaufania nie przerywa aktywnego zapisu; wcześniejsze zapisy odzyskiwania i migawki pozostają do sprawdzenia po odzyskaniu połączenia.
 
 Odnowienie certyfikatu pod tą samą zapisaną CA działa automatycznie. Zmiana CA lub odnowienie certyfikatu przypiętego bez CA wymaga naprawy przez niezależnie uwierzytelnione SSH. Panel pozostaje dostępny i wyświetla konkretną przyczynę problemu. Certyfikat wygasły albo niepasujący do adresu NAS-a wymaga poprawienia konfiguracji HTTPS w TrueNAS — weryfikacja certyfikatów nie jest wyłączana.
 
 Jeżeli certyfikat HTTPS obejmuje nazwę DNS NAS-a zamiast jego numerycznego IP, wpisz tę nazwę DNS w Setup. Instalator zachowa ją do weryfikacji nazwy i sprawdzi, czy wskazuje instalowany NAS. Adresu nieobecnego w certyfikacie nie naprawia się przez wyłączenie weryfikacji.
+
+### Kompletna deinstalacja — 1.6.6 Preview 1
+
+Instalator sprawdza pliki z ZIP-a przed nawiązaniem połączenia, a następnie przesyła zweryfikowane obrazy x86-64 tylko podczas instalacji lub aktualizacji. NAS nie wymaga konta w rejestrze. Zapewnij dodatkowe miejsce na przesłaną paczkę, jej zweryfikowaną kopię i zaimportowane warstwy Dockera.
+
+Połącz się tym samym kontem administratora TrueNAS, wybierz **Kompletna deinstalacja** i sprawdź plan operacji. PCC nie może wykonywać żadnej operacji ani mieć oczekującego Recovery. Usuwane są potwierdzone zasoby PCC. Plex pozostaje uruchomiony, a folder archiwów, logi i snapshoty użytkownika zostają zachowane. Aby wznowić, uruchom ponownie ten sam instalator. Zwykłe usuwanie z TrueNAS Apps pozostawia klucz i tożsamość. Instalacja bez dziennika własności wymaga weryfikacji administratora, a kreator wyświetla dla niej diagnostykę.

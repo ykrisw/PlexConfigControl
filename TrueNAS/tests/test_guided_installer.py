@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
+from contextlib import nullcontext
 
 from deploy import build_self_extracting, install_pl
 
@@ -125,7 +126,7 @@ class GuidedInstallerTests(unittest.TestCase):
             live=proc/'1234';live.mkdir()
             (live/'cmdline').write_bytes(str(active/'setup.py').encode())
             (live/'cwd').symlink_to(base,target_is_directory=True)
-            self.assertEqual(install_pl.cleanup_stale_gui_payloads(base,proc),1)
+            self.assertEqual(install_pl.cleanup_stale_gui_payloads(base,proc,minimum_age=0),1)
             self.assertFalse(stale.exists())
             self.assertTrue(active.exists())
             self.assertTrue(unknown.exists())
@@ -245,7 +246,13 @@ class GuidedInstallerTests(unittest.TestCase):
                         self.assertEqual(env['PCC_INSTALLER_FILE'], str(launcher.resolve()))
                         return exit_status
 
-                    with patch('os.geteuid', return_value=0), patch('subprocess.call', side_effect=launch) as call, \
+                    create_directory = tempfile.TemporaryDirectory
+                    def local_directory(*, prefix, dir):
+                        self.assertEqual(dir, '/var/tmp')
+                        return create_directory(prefix=prefix, dir=root)
+
+                    with patch('tempfile.TemporaryDirectory', side_effect=local_directory), \
+                         patch('os.geteuid', return_value=0), patch('subprocess.call', side_effect=launch) as call, \
                          patch.object(sys, 'argv', [str(launcher), 'sprawdz']):
                         self.assertEqual(main(), exit_status)
                     extracted = Path(call.call_args.args[0][1]).parents[1]
@@ -335,9 +342,18 @@ class GuidedInstallerTests(unittest.TestCase):
             'install_pl', *mode, '--ip', '192.168.1.120',
             '--archiwa', '/mnt/ArchivePool/Family', '--folder', 'Moje kopie', '--port', '8787',
         ]
+        journal = SimpleNamespace(record=None)
+        if '--wznow' in mode:
+            path = Path(mode[1])
+            journal = SimpleNamespace(instance='a' * 32,
+                                      record={'pending_create': None, 'stage': 'installing', 'private': {str(path): []}})
         with patch.object(sys, 'argv', arguments), \
              patch.dict(sys.modules, {'truenas_api_client': SimpleNamespace(Client=client)}), \
+             patch.dict(os.environ), \
              patch.object(install_pl.os, 'geteuid', return_value=0), \
+             patch('plexconfigcontrol.host_ownership.maintenance_lock', side_effect=nullcontext), \
+             patch('plexconfigcontrol.host_ownership.Ownership.open', return_value=journal), \
+             patch('plexconfigcontrol.host_uninstall.private_plan', return_value=[Path(mode[1])] if '--wznow' in mode else []), \
              patch.object(install_pl, 'check_host'):
             return install_pl.main()
 

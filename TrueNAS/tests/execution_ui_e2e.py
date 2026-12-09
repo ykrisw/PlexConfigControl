@@ -27,6 +27,7 @@ class FixtureAPI:
         self.executions = 0
         self.lose_reply = False
         self.hide_current = False
+        self.offline = False
 
     def receipt(self, payload, kind):
         identifier = payload['request_id']
@@ -54,6 +55,8 @@ class FixtureAPI:
 
     def handle(self, method, path, payload=None, query=''):
         if method == 'GET':
+            if self.offline and path in ('/api/status','/api/operation'):
+                return 503, {'error':'Fixture backend offline'}
             if path == '/api/archives': return 200, self.rows
             if path == '/api/capabilities':
                 return 200, {'backup_create':True,'backup_overwrite':True,'restore_execute':True,
@@ -168,7 +171,7 @@ def backup_case(browser, output, language, theme, width, *, check_only=False):
         assert fixture.posts[0]['prefix']=='Plex_Living-Room'
         expect(page.locator('[data-archives]')).to_be_hidden()
         bar=page.locator('.pcc-stage-progress progress')
-        expect(bar).to_be_visible()
+        expect(bar).to_be_hidden()
         expect(page.locator('[data-stage-percent]')).to_be_hidden()
         if check_only:
             page.locator('[data-submission-check]').click()
@@ -190,6 +193,15 @@ def backup_case(browser, output, language, theme, width, *, check_only=False):
             'border-top-color','rgb(255, 103, 21)' if theme=='light' else 'rgb(229, 179, 33)')
         expect(bar).to_have_attribute('value','37.5')
         expect(page.locator('[data-stage-percent]')).to_have_text('37,5%' if language=='pl' else '37.5%')
+        if check_only:
+            fixture.offline = True
+            expect(page.locator('[data-backup-progress]')).to_contain_text(
+                'Utracono połączenie' if language=='pl' else 'Connection to PlexConfigControl was lost')
+            expect(bar).to_be_hidden()
+            expect(page.locator('[data-archives]')).to_be_hidden()
+            expect(page.locator('[data-plex-state]')).to_have_text('NIEDOSTĘPNY' if language=='pl' else 'UNAVAILABLE')
+            fixture.offline = False
+            expect(bar).to_have_attribute('value','37.5')
         fixture.complete()
         expect(bar).to_be_hidden()
         result=page.locator('[data-operation-result]')

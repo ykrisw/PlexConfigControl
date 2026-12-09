@@ -20,12 +20,17 @@ import webbrowser
 import paramiko
 
 PREFIX = 'PCC_SETUP_EVENT:'
+IMAGE_ARCHIVE = 'PlexConfigControl-images.tar.gz'
+PAYLOAD_FILES = {'en': 'PlexConfigControl_Installer.py', 'pl': 'PlexConfigControl_Instalator.py'}
 STAGES = {
+    'VERIFY_PACKAGE': ('Checking installer files', 'Sprawdzanie plików instalatora'),
     'CONNECT': ('Connecting to TrueNAS', 'Łączenie z TrueNAS'),
     'UPLOAD': ('Sending the installer', 'Przesyłanie instalatora'),
     'CHECK_REQUIREMENTS': ('Checking requirements', 'Sprawdzanie wymagań'),
     'BUILD_PANEL': ('Building the panel image', 'Budowanie obrazu panelu'),
     'BUILD_WORKER': ('Building the backup worker', 'Budowanie obrazu wykonującego kopie'),
+    'IMPORT_IMAGES': ('Importing verified application images', 'Importowanie zweryfikowanych obrazów aplikacji'),
+    'UPLOAD_IMAGES': ('Sending application images', 'Przesyłanie obrazów aplikacji'),
     'CHECK_RUNTIME': ('Checking Plex compatibility', 'Sprawdzanie zgodności z Plexem'),
     'REGISTER_APP': ('Installing in TrueNAS Apps', 'Instalowanie w TrueNAS Apps'),
     'VERIFY_APP': ('Waiting for the application to be ready', 'Sprawdzanie gotowości aplikacji'),
@@ -38,6 +43,33 @@ class SetupError(Exception):
 
 class Cancelled(Exception):
     pass
+
+
+def image_path(executable, platform):
+    if platform == 'darwin':
+        return executable.parent.parent / 'Resources' / IMAGE_ARCHIVE
+    return Path(__file__).resolve().parent / 'payload' / IMAGE_ARCHIVE
+
+
+def verify_resources(language, payload_dir, image, *, cancelled):
+    try:
+        proof = json.loads((payload_dir / 'local-resources.json').read_text(encoding='utf-8'))
+        for path, expected in [(image, proof['images']['sha256']), *(
+            (payload_dir / name, proof['installers'][name]) for name in PAYLOAD_FILES.values()
+        )]:
+            checksum = hashlib.sha256()
+            with path.open('rb') as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                    if cancelled.is_set():
+                        raise Cancelled()
+                    checksum.update(chunk)
+            if checksum.hexdigest() != expected:
+                raise SetupError('DAMAGED_PAYLOAD')
+    except FileNotFoundError as error:
+        raise SetupError('MISSING_PAYLOAD') from error
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise SetupError('DAMAGED_PAYLOAD') from error
+    return payload_dir / PAYLOAD_FILES[language]
 
 
 def classify_prompt(event):
@@ -169,20 +201,18 @@ class Installer:
         channel = None
         remote = None
         try:
+            self.event('stage', code='VERIFY_PACKAGE')
+            image = getattr(self, 'test_image', None) or image_path(Path(sys.executable).absolute(), sys.platform)
+            payload = verify_resources(
+                language, Path(__file__).resolve().parent / 'payload', image, cancelled=self.cancelled)
             self.event('stage', code='CONNECT')
             client = self.connect(host, user)
             _, stdout, _ = client.exec_command('umask 077; mktemp -d /var/tmp/pcc-gui.XXXXXXXX', timeout=15)
             remote = stdout.read(256).decode().strip()
             if stdout.channel.recv_exit_status() or not re.fullmatch(r'/var/tmp/pcc-gui\.[A-Za-z0-9]{8}', remote):
                 raise SetupError('TEMP_DIRECTORY')
-            filename = 'PlexConfigControl_Instalator.py' if language == 'pl' else 'PlexConfigControl_Installer.py'
-            payload = Path(__file__).resolve().parent / 'payload' / filename
-            if not payload.is_file():
-                raise SetupError('MISSING_PAYLOAD')
             self.event('stage', code='UPLOAD')
-            with client.open_sftp() as sftp:
-                sftp.put(str(payload), remote + '/setup.py')
-                sftp.chmod(remote + '/setup.py', 0o600)
+            self.upload(client, payload, remote + '/setup.py')
             channel = client.get_transport().open_session(timeout=15)
             channel.get_pty(term='dumb', width=120, height=40)
             path = shlex.quote(remote + '/setup.py')
@@ -199,6 +229,7 @@ class Installer:
             last_output = time.monotonic()
             last_error = ''
             panel_url = None
+            uninstalled = False
             sudo_attempts = 0
             while True:
                 if self.cancelled.is_set():
@@ -235,6 +266,12 @@ class Installer:
                             channel.settimeout(15)
                             try:channel.sendall((json.dumps({'answer':base64.b64encode(from_sources.encode()).decode('ascii')})+'\n').encode())
                             finally:channel.settimeout(.2)
+                        elif event.get('type') == 'images':
+                            self.send_images(client, remote, image)
+                            channel.sendall(b'{"images":true}\n')
+                            last_output = time.monotonic()
+                        elif event.get('type') == 'uninstalled':
+                            uninstalled = True
                         elif event.get('type') == 'prompt':
                             answer = self.ask(event)
                             channel.sendall((json.dumps({'answer': answer}, ensure_ascii=False) + '\n').encode())
@@ -252,9 +289,12 @@ class Installer:
             status = channel.recv_exit_status()
             if status != 0:
                 raise SetupError(last_error or 'INSTALL_FAILED')
-            if not panel_url:
+            if uninstalled:
+                self.event('uninstalled')
+            elif panel_url:
+                self.event('complete', url=panel_url)
+            else:
                 raise SetupError('NO_PANEL_URL')
-            self.event('complete', url=panel_url)
         except Cancelled:
             self.event('cancelled')
         except paramiko.BadHostKeyException:
@@ -271,11 +311,29 @@ class Installer:
             if client is not None:
                 if remote and re.fullmatch(r'/var/tmp/pcc-gui\.[A-Za-z0-9]{8}', remote):
                     try:
-                        _, result, _ = client.exec_command('rm -f -- ' + remote + '/setup.py; rmdir -- ' + remote, timeout=10)
+                        _, result, _ = client.exec_command('rm -f -- ' + remote + '/setup.py ' + remote
+                                                           + '/PlexConfigControl-images.tar.gz; rmdir -- ' + remote, timeout=10)
                         result.channel.recv_exit_status()
                     except Exception:
                         pass
                 client.close()
+
+
+    def upload(self, client, local, destination):
+        def progress(sent, total):
+            if self.cancelled.is_set():
+                raise Cancelled()
+
+        progress(0, 0)
+        with client.open_sftp() as sftp:
+            sftp.get_channel().settimeout(30)
+            sftp.open(destination, 'wx').close()
+            sftp.chmod(destination, 0o600)
+            sftp.put(str(local), destination, callback=progress)
+
+    def send_images(self, client, remote, image):
+        self.event('stage', code='UPLOAD_IMAGES')
+        self.upload(client, image, remote + '/' + image.name)
 
 
 class SetupWindow:
@@ -288,13 +346,15 @@ class SetupWindow:
         self.identity = None
         self.values = {}
         self.pending = None
+        self.closing = False
+        self.worker_thread = None
         self.busy = False
         self.panel_url = None
         self.language = tk.StringVar(value='English')
         self.host = tk.StringVar()
         self.user = tk.StringVar()
         self.prompt_value = tk.StringVar()
-        root.title('PlexConfigControl Setup 1.6.4')
+        root.title('PlexConfigControl 1.6.6 TrueNAS Scale Preview 1')
         root.geometry('660x530')
         root.minsize(620, 500)
         style = ttk.Style(root)
@@ -376,9 +436,16 @@ class SetupWindow:
         self.progress.start(12)
         language = 'pl' if self.language.get() == 'Polski' else 'en'
         worker = Installer(self.events, self.cancelled, self.approved_hosts, self.credentials)
-        threading.Thread(target=worker.run, args=(host, user, language), daemon=True).start()
+        self.worker_thread = threading.Thread(target=worker.run, args=(host, user, language), daemon=True)
+        self.worker_thread.start()
 
     def poll(self):
+        if self.closing:
+            if self.worker_thread is None or not self.worker_thread.is_alive():
+                self.destroy()
+            else:
+                self.root.after(80, self.poll)
+            return
         try:
             while True:
                 self.handle(self.events.get_nowait())
@@ -394,6 +461,12 @@ class SetupWindow:
             self.note.config(text=self.tx('Please keep this window open. The first installation can take several minutes.', 'Pozostaw to okno otwarte. Pierwsza instalacja może potrwać kilka minut.'))
         elif kind in ('prompt', 'ssh-password', 'sudo-password', 'host-key'):
             self.show_prompt(event)
+        elif kind == 'uninstalled':
+            self.finish()
+            self.stage.config(text=self.tx('PlexConfigControl was removed.', 'PlexConfigControl został usunięty.'))
+            self.note.config(text=self.tx('Plex data, archives, logs and snapshots were preserved.',
+                                         'Dane Plex, archiwa, logi i snapshoty zostały zachowane.'))
+            self.primary.config(text=self.tx('Connect', 'Połącz'), state='normal', command=self.start)
         elif kind == 'complete':
             self.finish()
             self.panel_url = event['url']
@@ -407,6 +480,7 @@ class SetupWindow:
                 'HOST_KEY_CHANGED': ('The server key changed. Verify the TrueNAS SSH key before trying again.', 'Klucz serwera zmienił się. Sprawdź klucz SSH TrueNAS przed ponownym połączeniem.'),
                 'SSH_AUTH': ('SSH login failed. Check your TrueNAS username and password.', 'Logowanie SSH nie powiodło się. Sprawdź użytkownika i hasło TrueNAS.'),
                 'CONNECTION': ('Could not connect. Check the NAS address and whether SSH is enabled.', 'Nie udało się połączyć. Sprawdź adres NAS i czy usługa SSH jest włączona.'),
+                'DAMAGED_PAYLOAD': ('Installer files could not be verified. Download and extract the ZIP again.', 'Nie udało się zweryfikować plików instalatora. Pobierz i rozpakuj ZIP ponownie.'),
                 'MISSING_PAYLOAD': ('Installer files are missing. Extract the entire package.', 'Brakuje plików instalatora. Rozpakuj całą paczkę.'),
                 'CANCELLED': ('Setup stopped. Check the application in TrueNAS Apps.', 'Instalator zatrzymany. Sprawdź aplikację w TrueNAS Apps.'),
             }
@@ -449,7 +523,9 @@ class SetupWindow:
         else:
             key = classify_prompt(event)
             text = self.tx(event.get('message_en',event.get('message','')),event.get('message',''))
-            if key == 'confirmation':
+            if key == 'confirmation' and event.get('input_kind') == 'uninstall':
+                self.primary.config(text=self.tx('Complete Uninstall', 'Kompletna deinstalacja'))
+            elif key == 'confirmation':
                 text = self.tx('Continue with the reviewed settings?', 'Kontynuować z wybranymi ustawieniami?')
                 review = '\n'.join(line for line in event.get('context', '').splitlines()
                                    if line.startswith(('Folder kopii:', 'Backup folder:', 'Panel:')))
@@ -520,20 +596,98 @@ class SetupWindow:
         event['response'].put(value)
 
     def close(self):
-        if self.busy and not messagebox.askyesno('PlexConfigControl', self.tx('Close setup? Check TrueNAS Apps before starting another installation.', 'Zamknąć instalator? Przed kolejną próbą sprawdź stan w TrueNAS Apps.')):
+        if self.closing:
+            return
+        if self.worker_thread is not None and self.worker_thread.is_alive() and not messagebox.askyesno('PlexConfigControl', self.tx('Close setup? Check TrueNAS Apps before starting another installation.', 'Zamknąć instalator? Przed kolejną próbą sprawdź stan w TrueNAS Apps.')):
             return
         self.cancelled.set()
         if self.pending:
             self.pending['response'].put(None)
+        if self.worker_thread is not None and self.worker_thread.is_alive():
+            self.closing = True
+            self.primary.config(state='disabled')
+            self.close_button.config(state='disabled')
+            self.stage.config(text=self.tx('Stopping installer and cleaning up…', 'Zatrzymywanie instalatora i sprzątanie…'))
+            return
+        self.destroy()
+
+    def destroy(self):
         self.values.clear()
         self.credentials.clear()
         self.root.destroy()
 
 
+def distribution_test(app, expected, image_override=None):
+    for label, language in (('English', 'en'), ('Polski', 'pl')):
+        app.language.set(label)
+        app.translate()
+        events = queue.Queue()
+        installer = Installer(events, threading.Event(), set(), {})
+        connections = []
+
+        def stop_before_network(host, user):
+            connections.append((host, user))
+            raise SetupError('CONNECTION')
+
+        installer.connect = stop_before_network
+        installer.test_image = image_override
+        installer.run('192.0.2.10', 'admin', language)
+        received = list(events.queue)
+        assert received[0] == {'type': 'stage', 'code': 'VERIFY_PACKAGE'}
+        if expected != 'verified':
+            assert not connections
+            assert received == [received[0], {'type': 'failure', 'error': expected}]
+            app.handle(received[-1])
+            assert app.primary.cget('text') == app.tx('Try again', 'Spróbuj ponownie')
+            detail = (app.tx('files are missing', 'Brakuje plików') if expected == 'MISSING_PAYLOAD'
+                      else app.tx('could not be verified', 'Nie udało się zweryfikować'))
+            assert detail in app.note.cget('text')
+            continue
+        assert connections == [('192.0.2.10', 'admin')]
+        assert received[1] == {'type': 'stage', 'code': 'CONNECT'}
+        assert received[-1] == {'type': 'failure', 'error': 'CONNECTION'}
+        # The actual host-side prompt sequence is also exercised in test_setup_protocol.py.
+        for message, secret, answer in (
+            ('Choose an action', False, 'instaluj'),
+            ('New panel password', True, 'fixture-password'),
+            ('Repeat panel password', True, 'fixture-password'),
+        ):
+            response = queue.Queue()
+            event = {'type': 'prompt', 'message': message, 'secret': secret, 'response': response,
+                     'choices': [(answer, 'Install')] if not secret else [], 'confirmation': None}
+            app.show_prompt(event)
+            if secret:
+                assert app.field.cget('show') == '•'
+                app.prompt_value.set(answer)
+            app.primary.invoke()
+            assert response.get_nowait() == answer
+        app.handle({'type': 'stage', 'code': 'UPLOAD_IMAGES'})
+        assert app.stage.cget('text') == app.tx(*STAGES['UPLOAD_IMAGES'])
+        app.handle({'type': 'complete', 'url': 'https://192.0.2.10:8787'})
+        assert app.primary.cget('text') == app.tx('Open panel', 'Otwórz panel')
+        response = queue.Queue()
+        app.show_prompt({'type': 'prompt', 'input_kind': 'uninstall', 'message': 'Review',
+                         'choices': [], 'confirmation': 'REMOVE', 'response': response})
+        assert response.empty()
+        assert app.primary.cget('text') == app.tx('Complete Uninstall', 'Kompletna deinstalacja')
+        app.primary.invoke()
+        assert response.get_nowait() == 'REMOVE'
+        app.handle({'type': 'uninstalled'})
+        assert app.primary.cget('text') == app.tx('Connect', 'Połącz')
+
+
 if __name__ == '__main__':
     window = tk.Tk()
     app = SetupWindow(window)
-    if '--self-test' in sys.argv:
+    if '--distribution-test' in sys.argv:
+        try:
+            _, _, result, expected, *image_override = sys.argv
+            window.update()
+            distribution_test(app, expected, Path(image_override[0]) if image_override else None)
+            Path(result).write_text(expected + '\n', encoding='utf-8')
+        finally:
+            window.destroy()
+    elif '--self-test' in sys.argv:
         window.update()
         app.language.set('Polski')
         app.translate()
