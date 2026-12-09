@@ -186,9 +186,7 @@ def backup_case(browser, output, language, theme, width, *, check_only=False):
         fixture.progress.update(stage='VERIFYING_ARCHIVE',stage_percent=37.5)
         page.locator('[data-submission-check]').click()
         expect(page.locator('[data-submission-check-feedback]')).to_have_text('Stan odświeżony.' if language=='pl' else 'Status refreshed.')
-        expect(page.locator('[data-submission-text]')).to_contain_text(
-            'Trwa wykonywanie kopii zapasowej. Poczekaj do końca weryfikacji.' if language=='pl'
-            else 'Backup is in progress. Wait for verification to finish.')
+        expect(page.locator('[data-submission-text]')).to_be_hidden()
         expect(page.locator('[data-submission]')).to_have_css(
             'border-top-color','rgb(255, 103, 21)' if theme=='light' else 'rgb(229, 179, 33)')
         expect(bar).to_have_attribute('value','37.5')
@@ -202,6 +200,11 @@ def backup_case(browser, output, language, theme, width, *, check_only=False):
             expect(page.locator('[data-plex-state]')).to_have_text('NIEDOSTĘPNY' if language=='pl' else 'UNAVAILABLE')
             fixture.offline = False
             expect(bar).to_have_attribute('value','37.5')
+        fixture.progress.update(stage='FINALIZING_VALIDATION',stage_percent=None)
+        expect(page.locator('[data-backup-progress]')).to_contain_text(
+            'Kończenie weryfikacji archiwum' if language=='pl' else 'Finishing archive verification')
+        assert bar.get_attribute('value') is None
+        expect(page.locator('[data-operation-result]')).to_be_hidden()
         fixture.complete()
         expect(bar).to_be_hidden()
         result=page.locator('[data-operation-result]')
@@ -255,7 +258,7 @@ def restore_case(browser, output, language, theme, width):
         expect(page.locator('input[type=radio]').first).to_be_disabled()
         expect(bar).to_be_visible()
         notice=page.locator('[data-validation-notice]')
-        expect(notice).to_contain_text('Trwa przywracanie konfiguracji' if language=='pl' else 'is in progress')
+        expect(notice).to_contain_text('Po przywróceniu uruchom Plex ręcznie' if language=='pl' else 'Start Plex manually after Restore')
         border='rgb(255, 103, 21)' if theme=='light' else 'rgb(229, 179, 33)'
         expect(notice).to_have_css('border-top-color',border)
         fixture.progress.update(stage='STAGING_ARCHIVE',stage_percent=62.5)

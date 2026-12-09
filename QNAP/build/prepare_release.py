@@ -85,6 +85,11 @@ def patch_operation_ui(static):
             raise ValueError('Missing baseline expression in ' + name)
         path.write_text(text.replace(old, new))
 
+    for operation in ('backup', 'restore'):
+        declaration = f"export function {operation}Result(snapshot,language='en'){{"
+        replace('operation-outcome.mjs', declaration, declaration + '''
+  if(snapshot?.progress?.active===true || ['RUNNING','VALIDATING'].includes(snapshot?.operation?.phase) ||
+     ['QUEUED','RUNNING'].includes(snapshot?.execution?.state))return '';''')
     replace('operation-outcome.mjs', "'BACKUP_FAILED',", "'BACKUP_FAILED','BACKUP_CANCELLED','ROLLBACK_COMPLETED','ROLLBACK_FAILED',")
     replace('operation-outcome.mjs', "'SUCCEEDED','FAILED','RECOVERY_REQUIRED'", "'SUCCEEDED','FAILED','CANCELLED','RECOVERY_REQUIRED'")
     replace('operation-outcome.mjs', "['FAILED','SUCCESS']", "['FAILED','SUCCESS','CANCELLED']")
@@ -120,6 +125,9 @@ def patch_operation_ui(static):
           ? 'Utracono połączenie z serwerem PCC.' : 'Connection to the PCC server was lost.'});
       }
       this.assertCurrent(epoch);""")
+    client = static / 'panel-client.mjs'
+    client.write_text("import {trackOperationResponse} from './operation-workspace.mjs';\n" + client.read_text())
+    replace('panel-client.mjs', "  operation(signal) { return this.request('/api/operation', {signal}); }", "  async operation(signal) {\n    const sent = performance.now();\n    const snapshot = await this.request('/api/operation', {signal});\n    return trackOperationResponse(snapshot, sent, performance.now());\n  }")
     replace('panel-client.mjs', '        const result = await response.json();',
             '''        const result = await response.json();
         if(path==='/api/session'&&response.status===401)
@@ -222,7 +230,13 @@ def prepare(destination):
     web.write_text(code.replace(anchor, anchor+"\n                '/assets/archive-refresh.mjs':'archive-refresh.mjs',\n                '/assets/archive-labels.mjs':'archive-labels.mjs',"))
     # Retain QNAP's runtime integration and the approved QNAP-only button gaps.
     tools = static / "qnap-tools.mjs"
-    text = tools.read_text().replace('Confirm Restore review','Verify Plex and confirm').replace('Potwierdź sprawdzenie Restore', 'Potwierdź poprawne działanie Plexa')
+    text = tools.read_text().replace('Confirm Restore review','Confirm Plex is working correctly').replace('Potwierdź sprawdzenie Restore', 'Potwierdź poprawne działanie Plexa')
+    text = text.replace(
+        'Confirm that you started Plex and checked libraries, playback and transcoding. This permanently removes the retained previous configuration and private staging files. The restored live configuration and source archive remain.',
+        'Check libraries, playback and transcoding. Confirmation permanently removes the previous configuration and working files. The restored configuration and archive remain.')
+    text = text.replace(
+        'Potwierdź, że uruchomiłeś Plex i sprawdziłeś biblioteki, odtwarzanie oraz transkodowanie. Ta operacja trwale usunie zachowaną poprzednią konfigurację i prywatne pliki robocze. Działająca przywrócona konfiguracja i źródłowe archiwum pozostaną.',
+        'Sprawdź biblioteki, odtwarzanie i transkodowanie. Potwierdzenie trwale usunie poprzednią konfigurację i pliki robocze. Przywrócona konfiguracja i archiwum pozostaną.')
     text = text.replace("    const response=await fetch(path,", "    let response; try { response=await fetch(path,")
     text = text.replace("    const result=await response.json();", """    } catch (failure) {
       if (failure.name==='AbortError') throw failure;
@@ -234,7 +248,7 @@ def prepare(destination):
       ROLLBACK_COMPLETED:tx('The previous Plex configuration was restored successfully.','Poprzednia konfiguracja Plex została pomyślnie przywrócona.'),
       ROLLBACK_FAILED:tx('The previous Plex configuration could not be restored.','Nie udało się przywrócić poprzedniej konfiguracji Plex.'),
     };
-    error.textContent=info.recovery_required
+    error.textContent=info.busy?'':info.recovery_required
       ? tx('Recovery is required. Review the operation and its log.','Wymagane jest odzyskiwanie. Sprawdź operację i jej dziennik.')
       : (results[info.last_result]||(info.error?tx('The operation failed. Review its log.','Operacja nie powiodła się. Sprawdź jej dziennik.'):''));
     """)
@@ -252,7 +266,7 @@ def prepare(destination):
     for index, line in enumerate(lines):
         if any(value in line for value in ("const f=form(tx('Recover the recorded operation'",
                                            "const f=form(tx('Return to previous configuration'",
-                                           "const f=form(tx('Verify Plex and confirm'")):
+                                           "const f=form(tx('Confirm Plex is working correctly'")):
             last = index if line.endswith("`);\n") else index + 1
             assert lines[last].endswith("`);\n")
             lines[last] = lines[last][:-3] + ",true);\n"

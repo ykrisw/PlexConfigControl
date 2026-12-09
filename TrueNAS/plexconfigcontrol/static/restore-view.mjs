@@ -1,6 +1,6 @@
 import {renderConnectionNotice} from './connection-notice.mjs';
 import {restoreProgressName} from './archive-labels.mjs';
-import {mountOperationWorkspace,activeExecution,mountStageProgress,mountProgressText} from './operation-workspace.mjs';
+import {mountOperationWorkspace,activeExecution,mountStageProgress,mountProgressText,operationProgress} from './operation-workspace.mjs';
 import {submissionText} from './submission-controller.mjs';
 import {restoreResult} from './operation-outcome.mjs';
 import {mountRecoveryView} from './recovery-view.mjs';
@@ -83,7 +83,7 @@ export function mountRestoreView(root, client, {language='en'}={}) {
 
   const render = state => {
     currentState = state;recovery.observe(state.snapshot?.operation);
-    const resultText=state.submission?.blocked?'':restoreResult(state.snapshot?.operation,language);
+    const resultText=state.busy||state.submission?.blocked?'':restoreResult(state.snapshot?.operation,language);
     if(summary.textContent!==resultText)summary.textContent=resultText;
     result.hidden=!resultText;
     resultPlex.hidden=!resultText||state.snapshot?.operation?.operation?.phase!=='SUCCESS';
@@ -100,7 +100,7 @@ export function mountRestoreView(root, client, {language='en'}={}) {
       !confirmed||confirmed.archive!==candidate.archive||confirmed.sha256!==candidate.sha256;
     find('[data-restore-dialog-cancel]').disabled=state.submission?.busy===true;
     find('[data-submission-text]').textContent=submissionText(state.submission,language);
-    find('[data-submission]').hidden=!find('[data-submission-text]').textContent||Boolean(resultText)||(state.submission?.phase==='RUNNING'&&Boolean(view.notice));
+    find('[data-submission]').hidden=!find('[data-submission-text]').textContent||Boolean(resultText)||(state.submission?.phase==='RUNNING'&&Boolean(view.notice||view.progressLabel));
     find('[data-submission-check]').hidden=!state.submission?.canCheck;
     find('[data-submission-retry]').hidden=!state.submission?.canRetry;
     for (const input of list.querySelectorAll('input')) {
@@ -120,9 +120,10 @@ export function mountRestoreView(root, client, {language='en'}={}) {
     const progressLabel=view.progressLabel||
       (locked&&!view.notice&&find('[data-recovery]').hidden&&find('[data-submission]').hidden
         ? tx('Waiting for restore status…','Oczekiwanie na stan przywracania…'):'');
+    const stage=operationProgress(snapshot,'RESTORE');
     const progressArchive=restoreProgressName(state);
-    showProgressText(progressLabel,view.progressLabel?snapshot?.progress:null,progressArchive?progressArchive+' — ':'');
-    showProgress(locked&&!view.waiting&&find('[data-recovery]').hidden,snapshot?.progress);
+    showProgressText(progressLabel,view.progressLabel?stage:!snapshot&&locked?undefined:null,progressArchive?progressArchive+' — ':'');
+    showProgress(locked&&!view.waiting&&!resultText&&find('[data-recovery]').hidden,stage);
   };
   disposeControls = bindRestoreControls(root, client, render);
   find('[data-restore-execute]').addEventListener('click',()=>{

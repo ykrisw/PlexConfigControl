@@ -18,6 +18,7 @@ from plexconfigcontrol.qnap_eventlog import LoggedPanelHistory, panel_event, flu
 from plexconfigcontrol import qnap_restore as restore
 from plexconfigcontrol.qnap_discovery import QnapPlexInstallation
 from plexconfigcontrol.qnap_worker import check_cancelled
+from plexconfigcontrol.qnap_service import EVENT_BASE, QnapService
 
 class Service:
     def __init__(self,root):
@@ -43,6 +44,25 @@ class Events(unittest.TestCase):
     def test_arbitrary_event_payload_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaises(ValueError):panel_event(Service(Path(folder)),{'password':'secret'})
+
+class HistoryDetails(unittest.TestCase):
+    def test_inline_cancel_and_deletion_are_distinguished_from_missing_log(self):
+        with tempfile.TemporaryDirectory() as folder:
+            service=Service(Path(folder))
+            service.history=Mock()
+            cases = [
+                ('RESTORE','CANCELLED','Restore preparation was cancelled.'),
+                ('ARCHIVE_DELETE','SUCCESS','Deleted archives: PlexConfig_test.tar.gz'),
+            ]
+            for kind,status,log in cases:
+                service.history.detail.return_value={'id':1,'kind':kind,'status':status,'log':log}
+                self.assertEqual(QnapService.history_detail(service,EVENT_BASE+1)['log'],log)
+            service.history.detail.return_value={'id':1,'kind':'RESTORE','status':'SUCCESS',
+                'log':'plex-restore-2026-12-09_12-00-00-12345678.log'}
+            self.assertIn('Permanent operation log is unavailable',QnapService.history_detail(service,EVENT_BASE+1)['log'])
+            service.history.detail.return_value={'id':1,'kind':'RESTORE','status':'SUCCESS','log':'../untrusted.log'}
+            self.assertEqual(QnapService.history_detail(service,EVENT_BASE+1)['log'],'Operation log is unavailable.')
+
 
 class Restore(unittest.TestCase):
     def test_cancel_preparation_records_single_cancelled_restore(self):

@@ -43,6 +43,15 @@ EVENT_BASE=1_000_000_000
 ACTIVE={'QUEUED','RUNNING','RECOVERY_REQUIRED','VALIDATING','WAITING_FOR_PLEX_STOP'}
 
 
+INLINE_HISTORY = {
+    ('RESTORE', 'CANCELLED', 'Restore preparation was cancelled.'),
+    ('RESTORE', 'FAILED', 'Restore operation did not create a log'),
+    ('ROLLBACK', 'FAILED', 'Rollback could not be completed.'),
+    ('ROLLBACK', 'FAILED', 'Rollback did not create a log'),
+    ('BACKUP', 'FAILED', 'Operation log unavailable'),
+}
+
+
 class QnapServiceError(RuntimeError):
     pass
 
@@ -343,6 +352,9 @@ class QnapBackupService:
             phase=(job['state'] if job['state'] in ('VALIDATING','WAITING_FOR_PLEX_STOP','RECOVERY_REQUIRED','CANCELLED') else
                    'RUNNING' if job['state'] in ('QUEUED','RUNNING') else
                    'SUCCESS' if job['state']=='SUCCEEDED' else 'FAILED') if job else 'IDLE'
+            reviewing=bool(job and self.busy and job.get('review_started') is not None and
+                           job.get('restore',{}).get('review_action') and phase in ('SUCCESS','FAILED'))
+            if reviewing:phase='RUNNING'
             operation={'phase':phase,'kind':job['kind'] if job else None,'archive_identity':job.get('sha256') if job and job['kind']=='RESTORE' else None,
                        'snapshot_id':snapshot['dataset']+'@'+snapshot['name'] if pending else None,
                        'validation_details':self.restore.details() if job and job['kind']=='RESTORE' else None,
@@ -363,6 +375,11 @@ class QnapBackupService:
                           'elapsed_seconds':max(0,(job.get('finished') or self.clock())-started),
                           'stage_percent':round(100*job.get('done',0)/job['total'],1) if job.get('total') else None,
                           'active':job['state'] in ('QUEUED','RUNNING','VALIDATING')}
+                if reviewing:
+                    started=job['review_started']
+                    progress.update(stage='ROLLING_BACK' if job['restore']['review_action']=='rollback' else 'CONFIRMING_RESTORE',
+                                    started=started,finished=None,done=0,total=None,stage_percent=None,
+                                    elapsed_seconds=max(0,self.clock()-started),active=True)
             publication={'status':'NONE','pending':False,'archive':None,'temporary_file':None,'replaced_archive':None}
             if job and job.get('publishing') and job['state']=='RECOVERY_REQUIRED':
                 publication.update(status='VERIFICATION_REQUIRED',pending=True,archive=job['archive'],temporary_file=job['temporary'])
@@ -526,7 +543,9 @@ class QnapBackupService:
                     self.check_cancelled()
                     percent=int(100*done/total)//5 if total else None
                     if [percent,total]!=last or done==0:
-                        last[:]=[percent,total];self._progress('VERIFYING_ARCHIVE',done,total)
+                        last[:]=[percent,total]
+                        if total and done==total:self._progress('FINALIZING_VALIDATION')
+                        else:self._progress('VERIFYING_ARCHIVE',done,total)
                 def capture(identifier,baseline):
                     nonlocal validation
                     with open_snapshot_data(installation,identifier,baseline) as source:
@@ -598,7 +617,8 @@ class QnapBackupService:
         if type(identifier) is not int or identifier<=EVENT_BASE:raise QnapServiceError('Invalid history identity')
         row=self.history.detail(identifier-EVENT_BASE)
         if row is None:return None
-        if row['kind']=='QNAP_LOGIN':
+        if (row['kind'] in {'QNAP_LOGIN','ARCHIVE_DELETE'} or
+                (row['kind'],row['status'],row['log']) in INLINE_HISTORY):
             row['id']+=EVENT_BASE;return row
         filename=row['log']
         if not re.fullmatch(r'plex-(?:backup|restore)-[0-9_-]+-[0-9a-f]{8}\.log',filename):

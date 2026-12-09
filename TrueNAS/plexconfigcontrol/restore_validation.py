@@ -29,6 +29,7 @@ class RestoreValidation:
             with self.store.transaction() as operation:
                 operation.begin('RESTORE')
                 operation.validation_details={'archive':name,'status':'VALIDATING','reason':None}
+            self.progress.start('RESTORE')
             return self._validate_locked(name)
 
     def start_background(self, name):
@@ -78,7 +79,6 @@ class RestoreValidation:
     def _validate_locked(self, name):
         """Caller owns the process-wide lock and has committed VALIDATING."""
         try:
-            self.progress.start('RESTORE')
             # Keep both directory and source file open. Validation uses the
             # held inode, not a path which an SMB client could replace.
             directory=os.open(self.archive_directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -93,6 +93,7 @@ class RestoreValidation:
                         progress_callback=lambda stage,done: self.progress.update(
                             stage,done=done,total=(info.st_size or None)
                             if stage=='HASHING_ARCHIVE' and done<=info.st_size else None))
+                    self.progress.update('FINALIZING_VALIDATION')
                     if file_identity(os.fstat(fd))!=identity:
                         raise InvalidArchive('Archive changed during validation')
                     if file_identity(os.stat(name,dir_fd=directory,follow_symlinks=False))!=identity:
@@ -102,14 +103,14 @@ class RestoreValidation:
             finally:
                 os.close(directory)
             ArchiveDiscovery(self.archive_directory,self.state_directory,self.history).remember_verified(name,identity)
+            self.history.add('ARCHIVE_VALIDATION','SUCCESS',
+                             'Archive contents verified; waiting for manual Plex stop.',name)
             with self.store.transaction() as operation:
                 operation.archive_validated(result.sha256)
                 operation.validation_details={'archive':name,'status':'VALID','reason':None,
                     'sha256':result.sha256,'files':result.files,'bytes_read':result.bytes_read,
                     'file_identity':identity}
-            self.progress.update('WAITING_FOR_PLEX_STOP')
-            self.history.add('ARCHIVE_VALIDATION','SUCCESS',
-                             'Archive contents verified; waiting for manual Plex stop.',name)
+                self.progress.update('WAITING_FOR_PLEX_STOP')
             return {'archive':name,'sha256':result.sha256,'files':result.files,
                     'bytes_read':result.bytes_read,'phase':'WAITING_FOR_PLEX_STOP'}
         except Exception as error:

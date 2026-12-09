@@ -311,6 +311,7 @@ class QnapRestore:
             self.job.update(sha256=validation.sha256,files=validation.files,bytes=validation.bytes_read);s._save();s._progress('STAGING_ARCHIVE')
             prepared=extract_private(work/'source.tar.gz',work,s.private_tar,validation,links,
                                      lambda done,total:progress('VERIFYING_RESTORE',done,total),runner=s.run_worker)
+            s._progress('FINALIZING_VALIDATION')
             os.rename(prepared,work/'prepared');sync_directory(work)
             check_databases(installation,work,work/'prepared',lambda stage,value:log.write(stage+': '+value+'\n'),
                             sqlite=partial(trusted_sqlite,runner=s.run_worker))
@@ -325,7 +326,7 @@ class QnapRestore:
             log.write('SHA-256: '+validation.sha256+'\nFull extraction/byte/symlink comparison and both database checks: OK.\nWaiting for manual Plex stop.\n')
             log.flush();os.fsync(log.fileno());log.close();log=None
             s.history.add('ARCHIVE_VALIDATION','SUCCESS',self.job['log'],self.job['archive'])
-            with s.mutex:self.job.update(state='WAITING_FOR_PLEX_STOP',stage='WAITING_FOR_PLEX_STOP');s._save()
+            with s.mutex:self.job.update(state='WAITING_FOR_PLEX_STOP',stage='WAITING_FOR_PLEX_STOP',finished=s.clock());s._save()
         except BaseException as error:
             message=str(error) if isinstance(error,(QnapRestoreError,InvalidArchive)) else type(error).__name__
             if log:
@@ -556,10 +557,13 @@ class QnapRestore:
             if s.api is None:raise QnapRestoreError('Sign in to QNAP before confirming Restore')
             if data['action']=='rollback':
                 stopped(self.installation())
-            self.record['review_action']=data['action'];s._save()
+            self.record['review_action']=data['action']
+            self.record.pop('rollback_result',None)
+            self.job.update(review_started=s.clock());s._save()
             s.busy=True
             try:threading.Thread(target=self._review,name='pcc-restore-review',daemon=False).start()
-            except Exception:s.busy=False;raise
+            except Exception:
+                s.busy=False;self.job.pop('review_started',None);self.record['review_action']=None;s._save();raise
             return {'accepted':True}
 
     def _review(self):
@@ -570,7 +574,7 @@ class QnapRestore:
             if action=='rollback':
                 stopped(installation)
                 log=s._open_log()
-                self.job.update(state='RUNNING',stage='ROLLING_BACK',progress_started=s.clock(),done=0,total=None,finished=None)
+                self.job.update(state='RUNNING',stage='ROLLING_BACK',progress_started=self.job.get('review_started') or s.clock(),done=0,total=None,finished=None)
                 s._save()
                 self.rollback();self.record['verified']=False
                 self.cleanup();log.write('Explicit rollback verified. Original configuration is live; start Plex manually.\n')
@@ -583,11 +587,15 @@ class QnapRestore:
                 if situation not in ('APPLIED','ROLLED_BACK'):raise QnapRestoreError('Restore layout does not permit acceptance')
                 if situation=='APPLIED' and plex_process_state(installation)!='RUNNING':raise QnapRestoreError('Start Plex manually and verify it before accepting Restore')
                 log=s._open_log();self.record['review_previous_state']=self.job['state']
-                self.record['accepted']=situation=='APPLIED';self.job['state']='RUNNING';s._save()
+                self.record['accepted']=situation=='APPLIED'
+                self.job.update(state='RUNNING',stage='CONFIRMING_RESTORE',
+                                progress_started=self.job.get('review_started') or s.clock(),done=0,total=None,finished=None)
+                s._save()
                 self.cleanup();log.write('User accepted Restore review. Private retained configuration/staging removed. Live configuration and source archive retained.\n')
                 log.flush();os.fsync(log.fileno());log.close();log=None
                 s.history.add('RESTORE_CONFIRMATION','SUCCESS',self.job['log'],self.job['archive'])
-                self.record['review_action']=None;self.job['state']=self.record['review_previous_state'];self.job['error']=None;s._save()
+                self.record['review_action']=None
+                self.job.update(state=self.record['review_previous_state'],stage='COMPLETED',error=None,finished=s.clock());s._save()
         except BaseException as error:
             self.job['error']=str(error) if isinstance(error,QnapRestoreError) else type(error).__name__
             if self.job['state']=='RUNNING':self.job.update(state='RECOVERY_REQUIRED',stage='CLEANUP_REQUIRED')

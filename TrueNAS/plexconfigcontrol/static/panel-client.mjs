@@ -1,3 +1,4 @@
+import {trackOperationResponse} from './operation-workspace.mjs';
 // Shared API connection for the approved panels. No DOM or theme changes.
 export class ApiError extends Error {
   constructor(status, body) {
@@ -161,7 +162,11 @@ export class PanelClient {
     return this.request('/api/restore/cancel', {body: {}, signal});
   }
   recovery(signal) { return this.request('/api/recovery', {signal}); }
-  operation(signal) { return this.request('/api/operation', {signal}); }
+  async operation(signal) {
+    const sent = performance.now();
+    const snapshot = await this.request('/api/operation', {signal});
+    return trackOperationResponse(snapshot, sent, performance.now());
+  }
   archives(signal, {verification = false} = {}) {
     return this.request(verification ? '/api/archives?verification=1' : '/api/archives', {signal});
   }

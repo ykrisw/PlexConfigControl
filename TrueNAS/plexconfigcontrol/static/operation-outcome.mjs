@@ -45,7 +45,12 @@ function executionMatches(snapshot,kind,success=false){
     snapshot.operation?.execution_request_id===job.request_id&&snapshot.execution_bound!==false&&
     ['QUEUED','RUNNING','SUCCEEDED','FAILED','RECOVERY_REQUIRED'].includes(job.state)&&(!success||job.state==='SUCCEEDED');
 }
+function isInFlight(snapshot) {
+  return snapshot?.progress?.active===true || ['RUNNING','VALIDATING'].includes(snapshot?.operation?.phase) ||
+    ['QUEUED','RUNNING'].includes(snapshot?.execution?.state);
+}
 export function backupResult(snapshot,language='en'){
+  if(isInFlight(snapshot))return '';
   const operation=snapshot?.operation,outcome=normalizeOutcome(operation?.outcome),progress=snapshot?.progress;
   if(!executionMatches(snapshot,'BACKUP'))return '';
   if(!outcome||operation.kind!=='BACKUP'||!['FAILED','SUCCESS'].includes(operation.phase)||operation.snapshot_id!==null||
@@ -63,6 +68,7 @@ export function backupResult(snapshot,language='en'){
 }
 
 export function restoreResult(snapshot,language='en'){
+  if(isInFlight(snapshot))return '';
   const operation=snapshot?.operation,outcome=normalizeOutcome(operation?.outcome),progress=snapshot?.progress;
   if(!executionMatches(snapshot,'RESTORE'))return '';
   if(!outcome||operation.kind!=='RESTORE'||operation.snapshot_id!==null||

@@ -112,7 +112,9 @@ class Backup:
                     self.progress.update('CREATING_ARCHIVE')
                     with self.snapshot_reader(identifier) as snapshot_path:
                         result=create_archive(snapshot_path,output,verification_progress=lambda done,total:
-                            self.progress.update('VERIFYING_ARCHIVE',done=done,total=total))
+                            self.progress.update('FINALIZING_VALIDATION' if total and done==total else 'VERIFYING_ARCHIVE',
+                                                 done=done if not total or done<total else 0,
+                                                 total=total if not total or done<total else None))
                     log.write('Archive verified against snapshot contents.')
                     self.progress.update('REMOVING_SNAPSHOT')
                     snapshots.remove()
