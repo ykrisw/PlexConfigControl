@@ -1,3 +1,4 @@
+import {progressDescription} from './operation-workspace.mjs';
 import {normalizeOutcome} from './operation-outcome.mjs';
 const polish={
   'Regular archive file required':'Archiwum musi być zwykłym plikiem.',
@@ -44,8 +45,13 @@ export function restorePresentation(state,language='en'){
   if(!notice&&(unresolved||phase==='RECOVERY_REQUIRED'))notice=tx('Recovery or cleanup must be completed before continuing.','Przed kontynuowaniem trzeba zakończyć odzyskiwanie lub sprzątanie.');
   const readiness=state.snapshot?.readiness;
   if(!notice&&waiting){
+    const qnap=readiness?.platform==='QNAP';
+    if(readiness?.reason==='QNAP_AUTHENTICATION_REQUIRED')notice=tx('Sign in to QNAP on Dashboard.','Zaloguj się do QNAP na Pulpicie.');
     const reasons={
-      STOP_PLEX_MANUALLY:tx('Archive validated. Stop Plex manually in TrueNAS Apps. This panel will wait.','Archiwum zweryfikowane. Zatrzymaj Plex ręcznie w TrueNAS Apps. Panel będzie czekał.'),
+      STOP_PLEX_MANUALLY:qnap
+        ?tx('Archive and databases verified. Stop Plex manually in QNAP App Center.','Archiwum i bazy zweryfikowane. Zatrzymaj Plex ręcznie w QNAP App Center.')
+        :tx('Archive validated. Stop Plex manually in TrueNAS Apps. This panel will wait.','Archiwum zweryfikowane. Zatrzymaj Plex ręcznie w TrueNAS Apps. Panel będzie czekał.'),
+      QNAP_AUTHENTICATION_REQUIRED:notice,
       PLEX_STOP_NOT_CONFIRMED:tx('Plex is not confirmed stopped. Restore remains blocked.','Nie potwierdzono zatrzymania Plex. Przywracanie pozostaje zablokowane.'),
       ARCHIVE_CHANGED_REVALIDATE:tx('The archive changed. Cancel preparation, then validate it again.','Archiwum zmieniło się. Anuluj przygotowanie, a następnie zweryfikuj je ponownie.'),
       RECOVERY_REQUIRED:tx('Recovery or cleanup is required.','Wymagane jest odzyskiwanie lub sprzątanie.'),
@@ -58,25 +64,22 @@ export function restorePresentation(state,language='en'){
       reasons[readiness?.reason]||tx('Checking Restore readiness…','Sprawdzanie gotowości przywracania…');
   }
   const progress=state.snapshot?.operation?.progress;
-  let progressText='';
+  let progressLabel='';
   if(restore&&phase==='VALIDATING'&&progress){
     const stages={READING_ARCHIVE:tx('Reading archive files','Odczyt plików archiwum'),CHECKING_GZIP:tx('Checking gzip stream','Sprawdzanie strumienia gzip'),HASHING_ARCHIVE:tx('Calculating archive checksum','Obliczanie sumy kontrolnej archiwum')};
-    const done=Number.isFinite(progress.done)&&progress.done>=0?progress.done:0;
-    const elapsed=Number.isFinite(progress.elapsed_seconds)&&progress.elapsed_seconds>=0?Math.floor(progress.elapsed_seconds):0;
-    progressText=`${stages[progress.stage]||tx('Archive validation','Weryfikacja archiwum')} · ${done.toLocaleString(pl?'pl-PL':'en-GB')} ${tx('bytes read','odczytanych bajtów')} · ${elapsed} s`;
+    progressLabel=stages[progress.stage]||tx('Archive validation','Weryfikacja archiwum');
   }
   if(executing&&progress?.operation==='RESTORE'&&progress.active===true){
     const stages={PREPARING:tx('Preparing Restore','Przygotowanie przywracania'),
       STAGING_ARCHIVE:tx('Copying the archive to temporary storage','Kopiowanie archiwum do katalogu tymczasowego'),
-      CREATING_SNAPSHOT:tx('Creating emergency snapshot','Tworzenie awaryjnego snapshotu'),
+      CREATING_SNAPSHOT:tx('Creating emergency snapshot','Tworzenie migawki awaryjnej'),
       RESTORING:tx('Restoring configuration','Przywracanie konfiguracji'),
       VERIFYING_RESTORE:tx('Verifying restored configuration','Weryfikacja przywróconej konfiguracji'),
       ROLLING_BACK:tx('Recovering previous configuration','Odzyskiwanie poprzedniej konfiguracji'),
-      REMOVING_SNAPSHOT:tx('Removing emergency snapshot','Usuwanie awaryjnego snapshotu')};
-    const elapsed=Number.isFinite(progress.elapsed_seconds)&&progress.elapsed_seconds>=0?Math.floor(progress.elapsed_seconds):0;
-    progressText=`${stages[progress.stage]||tx('Restore in progress','Restore w toku')} · ${elapsed} s`;
+      REMOVING_SNAPSHOT:tx('Removing emergency snapshot','Usuwanie migawki awaryjnej')};
+    progressLabel=stages[progress.stage]||tx('Restore in progress','Trwa przywracanie konfiguracji');
   }
-  return {notice,progressText,waiting,active,
-    validateDisabled:!state.selected||state.busy||!operation||waiting||active,
+  return {notice,progressLabel,progressText:progressLabel ? progressDescription(progressLabel,progress,language) : '',waiting,active,
+    validateDisabled:state.snapshot?.capabilities?.archive_validation===false||!state.selected||state.busy||!operation||waiting||active,
     cancelVisible:waiting,cancelDisabled:state.busy,selectionDisabled:state.busy||waiting||active||!operation};
 }

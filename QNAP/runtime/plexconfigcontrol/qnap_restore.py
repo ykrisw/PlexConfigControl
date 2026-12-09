@@ -301,13 +301,16 @@ class QnapRestore:
             binding,path=s._binding()
             if binding!=self.job['destination']:raise QnapRestoreError('Archive folder changed')
             self.job['file_identity']=self._copy_archive(path/self.job['archive'],work/'source.tar.gz');s._save()
-            def progress(stage,done):
+            staged_archive=work/'source.tar.gz'
+            compressed_size=staged_archive.stat().st_size
+            s._progress('READING_ARCHIVE')
+            def progress(stage,done,total=None):
                 s.check_cancelled()
-                s._progress(stage,done)
-            validation,links=inspect_archive(work/'source.tar.gz',progress,cancel=s.check_cancelled)
+                s._progress(stage,done,compressed_size if stage=='HASHING_ARCHIVE' else total)
+            validation,links=inspect_archive(staged_archive,progress,cancel=s.check_cancelled)
             self.job.update(sha256=validation.sha256,files=validation.files,bytes=validation.bytes_read);s._save();s._progress('STAGING_ARCHIVE')
             prepared=extract_private(work/'source.tar.gz',work,s.private_tar,validation,links,
-                                     lambda done,total:progress('VERIFYING_RESTORE',done),runner=s.run_worker)
+                                     lambda done,total:progress('VERIFYING_RESTORE',done,total),runner=s.run_worker)
             os.rename(prepared,work/'prepared');sync_directory(work)
             check_databases(installation,work,work/'prepared',lambda stage,value:log.write(stage+': '+value+'\n'),
                             sqlite=partial(trusted_sqlite,runner=s.run_worker))
@@ -367,7 +370,9 @@ class QnapRestore:
                 return {'accepted':True,'request_id':request.request_id,'kind':'RESTORE','status_url':'/api/operation'}
             if s.busy or s.auth_busy or not self.readiness()['ready']:raise QnapRestoreError('Restore readiness changed; stop Plex manually and refresh')
             if request.archive!=self.job['archive'] or request.sha256!=self.job['sha256']:raise QnapRestoreError('Confirmed archive changed')
-            self.job.update(request_id=request.request_id,request_digest=digest,admitted=True,state='QUEUED',stage='PREPARING');s._save();s.busy=True
+            self.job.update(request_id=request.request_id,request_digest=digest,admitted=True,state='QUEUED',
+                            stage='PREPARING',progress_started=s.clock(),done=0,total=None,finished=None)
+            s._save();s.busy=True
             try:threading.Thread(target=self._apply,name='pcc-restore-apply',daemon=False).start()
             except Exception:s.busy=False;self.finish(False,'Restore execution worker could not start');raise
             return {'accepted':True,'request_id':request.request_id,'kind':'RESTORE','status_url':'/api/operation'}
@@ -549,6 +554,8 @@ class QnapRestore:
             s.check_cancelled()
             if s.busy or s.auth_busy or self.job['state'] not in ('SUCCEEDED','FAILED') or not self.record.get('retained'):raise QnapRestoreError('No completed Restore is awaiting review')
             if s.api is None:raise QnapRestoreError('Sign in to QNAP before confirming Restore')
+            if data['action']=='rollback':
+                stopped(self.installation())
             self.record['review_action']=data['action'];s._save()
             s.busy=True
             try:threading.Thread(target=self._review,name='pcc-restore-review',daemon=False).start()
@@ -562,7 +569,9 @@ class QnapRestore:
             installation,live,work=self.paths()
             if action=='rollback':
                 stopped(installation)
-                log=s._open_log();self.job['state']='RUNNING';s._save()
+                log=s._open_log()
+                self.job.update(state='RUNNING',stage='ROLLING_BACK',progress_started=s.clock(),done=0,total=None,finished=None)
+                s._save()
                 self.rollback();self.record['verified']=False
                 self.cleanup();log.write('Explicit rollback verified. Original configuration is live; start Plex manually.\n')
                 log.flush();os.fsync(log.fileno());log.close();log=None

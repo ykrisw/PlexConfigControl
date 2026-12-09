@@ -122,6 +122,40 @@ def patch_operation_ui(static):
           result.session_check=response.headers.get('X-PCC-Session-Check');''')
 
 
+def patch_plex_confirmation(text):
+    text = text.replace("  placeControls();\n  auth.disabled", """  const pending=dialog.querySelector('[data-rollback-status]');
+  if(pending){
+    const state=info?.plex_state;
+    pending.textContent=state==='STOPPED'
+      ? tx('Plex is stopped. This restores the previous Plex configuration. Start Plex manually when it finishes.',
+           'Plex jest zatrzymany. Ta operacja przywróci poprzednią konfigurację Plex. Po zakończeniu uruchom Plex ręcznie.')
+      : state==='RUNNING'
+      ? tx('Stop Plex in QNAP App Center to return to the previous configuration.',
+           'Zatrzymaj Plex w QNAP App Center, aby wrócić do poprzedniej konfiguracji.')
+      : tx('Plex status could not be confirmed.', 'Nie można potwierdzić stanu Plexa.');
+    dialog.querySelector('[type=submit]').disabled=working||info?.busy||state!=='STOPPED';
+  }
+  placeControls();
+  auth.disabled""")
+    start=text.index('rollback.onclick=()=>{')
+    end=text.index('accept.onclick=()=>{',start)
+    text=text[:start]+"""rollback.onclick=()=>{
+  const f=form(tx('Return to previous configuration','Wróć do poprzedniej konfiguracji'),'<p data-rollback-status role="status"></p>',true);
+  if(info)info.plex_state='UNKNOWN';
+  render();void poll();
+  f.onsubmit=event=>{
+    event.preventDefault();
+    if(working||info?.busy||info?.plex_state!=='STOPPED')return;
+    void submit(f,()=>request('/api/qnap/restore-review',{action:'rollback',confirmed:true}));
+  };
+};
+"""+text[end:]
+    text=text.replace("}catch(failure){if(authenticated)error.textContent=failure.message;}",
+                      "}catch(failure){if(info)info.plex_state='UNKNOWN';render();if(authenticated)error.textContent=failure.message;}")
+    text=text.replace("},5000);","},2000);")
+    return text
+
+
 def prepare(destination):
     destination = Path(destination).absolute()
     if destination.exists():
@@ -161,6 +195,9 @@ def prepare(destination):
     static = destination / "plexconfigcontrol/static"
     for name in FRONTEND:
         shutil.copy2(ROOT / "shared-ui" / name, static / name)
+    common_ui = ROOT.parent / "TrueNAS/plexconfigcontrol/static"
+    for name in ("operation-workspace.mjs", "restore-messages.mjs"):
+        shutil.copy2(common_ui / name, static / name)
     web = destination / "plexconfigcontrol/web.py"
     code = web.read_text()
     anchor = "assets={'/assets/panel-client.mjs':'panel-client.mjs',"
@@ -168,7 +205,7 @@ def prepare(destination):
     web.write_text(code.replace(anchor, anchor+"\n                '/assets/archive-refresh.mjs':'archive-refresh.mjs',\n                '/assets/archive-labels.mjs':'archive-labels.mjs',"))
     # Retain QNAP's runtime integration and the approved QNAP-only button gaps.
     tools = static / "qnap-tools.mjs"
-    text = tools.read_text().replace('Potwierdź sprawdzenie Restore', 'Potwierdź sprawdzenie przywróconej konfiguracji')
+    text = tools.read_text().replace('Confirm Restore review','Verify Plex and confirm').replace('Potwierdź sprawdzenie Restore', 'Potwierdź poprawne działanie Plexa')
     text = text.replace("    const response=await fetch(path,", "    let response; try { response=await fetch(path,")
     text = text.replace("    const result=await response.json();", """    } catch (failure) {
       if (failure.name==='AbortError') throw failure;
@@ -198,11 +235,11 @@ def prepare(destination):
     for index, line in enumerate(lines):
         if any(value in line for value in ("const f=form(tx('Recover the recorded operation'",
                                            "const f=form(tx('Return to previous configuration'",
-                                           "const f=form(tx('Confirm Restore review'")):
+                                           "const f=form(tx('Verify Plex and confirm'")):
             last = index if line.endswith("`);\n") else index + 1
             assert lines[last].endswith("`);\n")
             lines[last] = lines[last][:-3] + ",true);\n"
-    text = ''.join(lines)
+    text = patch_plex_confirmation(''.join(lines))
     totp = 'name="totp" type="password" inputmode="numeric"'
     if text.count(totp) != 1:
         raise ValueError("Unexpected QNAP TOTP input")
@@ -215,7 +252,9 @@ def prepare(destination):
                         'all_xattrs=False, preserve_symlinks=False, cancel=lambda: None):', 1)
     old = 'validation=validate_archive(output, expected_symlinks=archive_links) if preserve_symlinks else validate_archive(output)'
     assert code.count(old) == 1
-    backup.write_text(code.replace(old, """options = {'expected_symlinks': archive_links} if preserve_symlinks else {}
+    backup.write_text(code.replace(old, """if verification_progress:
+            verification_progress(0, None)
+        options = {'expected_symlinks': archive_links} if preserve_symlinks else {}
         validation=validate_archive(output, progress_callback=lambda stage, done: cancel(), **options)"""))
     capture = destination / 'plexconfigcontrol/qnap_archive_capture.py'
     code = capture.read_text()
@@ -254,7 +293,7 @@ html, body { margin: 0; min-height: 100%; }
             text=text.replace('PlexConfigControl',PRODUCT)
         path.write_text(text)
     setup=control/'setup.html'
-    setup.write_text(setup.read_text().replace('PlexConfigControl',PRODUCT))
+    setup.write_text((ROOT/'build/qpkg/setup.html').read_text().replace('<b>Plex</b>ConfigControl','<b>Plex</b>ConfigControl 1.6.7 QuTShero'))
     for file in static.glob("*.mjs"):
         text = file.read_text()
         for old, new in PANEL_WORDING.items():

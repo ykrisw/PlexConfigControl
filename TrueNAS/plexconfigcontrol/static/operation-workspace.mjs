@@ -32,16 +32,51 @@ export function activeExecution(snapshot, kind) {
   return snapshot?.execution?.kind === kind && ['QUEUED', 'RUNNING'].includes(snapshot.execution.state);
 }
 
-export function mountStageProgress(meter, kind, language) {
-  const bar = meter.querySelector('progress'), percent = meter.querySelector('[data-stage-percent]');
-  const format = new Intl.NumberFormat(language === 'pl' ? 'pl-PL' : 'en-GB',
-    {style:'percent', maximumFractionDigits:1});
+export function measuredPercent(stage) {
+  const percent = stage?.stage_percent;
+  return Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : null;
+}
+
+export function progressDescription(label, stage, language, elapsed = stage?.elapsed_seconds) {
+  const percent = measuredPercent(stage);
+  const seconds = Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed) : null;
+  const time = seconds === null ? '' : [
+    ...(seconds >= 3600 ? [Math.floor(seconds / 3600), String(Math.floor(seconds / 60) % 60).padStart(2, '0')] : [Math.floor(seconds / 60)]),
+    String(seconds % 60).padStart(2, '0'),
+  ].join(':');
+  const measured = percent === null ? '' : new Intl.NumberFormat(language === 'pl' ? 'pl-PL' : 'en-GB',
+    {style:'percent', maximumFractionDigits:1}).format(percent / 100);
+  return [label, measured, time].filter(Boolean).join(' · ');
+}
+
+export function mountProgressText(element, language, signal) {
+  let current = null, label = '', prefix = '';
+  let sampled = 0;
+  function update() {
+    const elapsed = current && Number.isFinite(current.elapsed_seconds)
+      ? current.elapsed_seconds + (performance.now() - sampled) / 1000 : undefined;
+    const text = current ? progressDescription(label, current, language, elapsed) : label;
+    const output = text && prefix ? prefix + text : text;
+    if (element.textContent !== output) element.textContent = output;
+    element.hidden = !output;
+  }
+  const timer = setInterval(() => { if (current) update(); }, 1000);
+  signal.addEventListener('abort', () => clearInterval(timer), {once:true});
+  return (nextLabel, stage, nextPrefix = '') => {
+    const active = stage?.active === true ? stage : null;
+    if (active !== current) { current = active; sampled = performance.now(); }
+    label = nextLabel;
+    prefix = nextPrefix;
+    update();
+  };
+}
+
+export function mountStageProgress(meter, kind) {
+  const bar = meter.querySelector('progress');
   return (visible, stage) => {
-    const measured = stage?.operation === kind && stage.active === true && Number.isFinite(stage.stage_percent);
     meter.hidden = !visible;
-    if (measured) bar.value = stage.stage_percent;
+    const value = stage?.operation === kind && stage.active === true ? measuredPercent(stage) : null;
+    if (value !== null) bar.value = value;
     else bar.removeAttribute('value');
-    percent.hidden = !measured;
-    percent.textContent = measured ? format.format(stage.stage_percent / 100) : '';
   };
 }
