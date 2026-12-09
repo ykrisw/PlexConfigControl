@@ -84,4 +84,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as error:
+        message = ' '.join(str(error).splitlines())[:500]
+        print(f'::error title=Safari progress fixture::{type(error).__name__}: {message}', flush=True)
+        raise
