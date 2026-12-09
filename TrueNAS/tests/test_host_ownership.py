@@ -162,6 +162,26 @@ class OwnershipTests(unittest.TestCase):
         api._call.assert_any_call('pool.dataset.delete', (dataset, {'recursive': False, 'force': False}))
         self.assertFalse(self.journal.directory.exists())
 
+    def test_retry_removes_only_the_verified_residual_container_without_force(self):
+        module = 'plexconfigcontrol.host_uninstall.'
+        self.journal.record['uninstall_services'] = ['worker']
+        self.journal.save()
+        api = Mock()
+        orphan = 'a'*64
+        inventory = [([orphan], [], []), ([orphan], [], []), ([], [], []), ([], [], [])]
+        with patch(module + 'STATE', self.parent), \
+                patch(module + 'app_status', return_value=None), \
+                patch(module + 'app_datasets', return_value={}), \
+                patch(module + '_ensure_no_app_job'), \
+                patch(module + 'docker_project', side_effect=inventory) as project, \
+                patch(module + 'docker') as docker_call, \
+                patch(module + 'confirm_uninstall', return_value=True):
+            remove_owned_app(api, self.client, self.journal)
+        docker_call.assert_called_once_with('container', 'rm', orphan)
+        self.assertEqual(project.call_args.args[0]['services'], {'worker': None})
+        api._call.assert_not_called()
+        self.assertFalse(self.journal.directory.exists())
+
     def test_dataset_snapshot_prevents_any_removal(self):
         dataset = 'source/ix-apps/app_mounts/plexconfigcontrol/state'
         self.journal.record['datasets'] = {dataset: '345'}

@@ -177,7 +177,10 @@ def remove_owned_app(api, client, journal):
         update, _ = _details(compose)
         if os.path.lexists(update) or os.path.lexists(update.with_name('connection-repair.json')):
             raise InstallError('Finish or recover the interrupted PCC maintenance before uninstalling')
-    residual_project = {'services': {}, 'volumes': dict.fromkeys(record.get('volumes', []))}
+    # Persist the verified Compose service names before asking middleware to
+    # delete the app. A retry can still recognize its containers after app.config is gone.
+    services = compose['services'] if compose else record.get('uninstall_services', [])
+    residual_project = {'services': dict.fromkeys(services), 'volumes': dict.fromkeys(record.get('volumes', []))}
     if not app:
         docker_project(residual_project, journal.instance)
     if app and datasets != record['datasets']:
@@ -221,6 +224,7 @@ def remove_owned_app(api, client, journal):
             if not stopped or stopped['state'] != 'STOPPED':
                 raise InstallError('TrueNAS did not confirm PCC STOP')
             record['stage'] = 'stopped'
+            record['uninstall_services'] = sorted(services)
             journal.save()
         remove_identity(client, journal, 'api_key')
         if app:
@@ -232,7 +236,15 @@ def remove_owned_app(api, client, journal):
             api._call('app.delete', (APP, {'remove_ix_volumes': False, 'remove_images': False}), job=True)
         if app_status(api):
             raise InstallError('TrueNAS did not confirm the app removal')
-        _, networks, volumes = docker_project(residual_project, journal.instance)
+        containers, networks, volumes = docker_project(residual_project, journal.instance)
+        if containers:
+            for identifier in containers:
+                # The complete ID and ownership were verified above. Docker
+                # refuses a running container without force.
+                docker('container', 'rm', identifier)
+            containers, networks, volumes = docker_project(residual_project, journal.instance)
+            if containers:
+                raise InstallError('Docker did not confirm removal of the PCC containers')
         for name in volumes:
             docker('volume', 'rm', name)
         for name in networks:
