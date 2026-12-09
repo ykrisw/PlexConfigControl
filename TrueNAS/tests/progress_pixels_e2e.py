@@ -23,7 +23,7 @@ def route(request):
     elif not name:
         request.fulfill(content_type='text/html',body='''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
           <link rel="stylesheet" href="/panel-app.css"><link rel="stylesheet" href="/panel-layout.css">
-          <main class="pcc-shell" style="padding:20px"><h1>Archive progress</h1><p id="elapsed"></p>
+          <style>h1,p{margin:0;line-height:24px}</style><main class="pcc-shell" style="padding:20px"><h1>Archive progress</h1>
           <script type="module">
           import {mountProgressText,mountStageProgress} from '/operation-workspace.mjs';
           window.renderPcc=({stages,theme,language})=>{

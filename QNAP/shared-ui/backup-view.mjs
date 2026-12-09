@@ -49,7 +49,7 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
     '[data-confirm-text]':tx('Permanently delete these archive files? Permanent logs and other archives will remain untouched.','Trwale usunąć te pliki archiwów? Trwałe logi i pozostałe archiwa pozostaną nietknięte.'),
     '[data-cancel]':tx('Cancel','Anuluj'),'[data-confirm]':tx('Delete','Usuń'),
     '[data-backup-heading]':tx('One backup already exists','Istnieje już jedna kopia'),
-    '[data-backup-question]':tx('Create another dated copy or replace this archive? The existing archive is retained until the new copy is verified and its temporary snapshot removed.','Utworzyć kolejną kopię z datą czy zastąpić to archiwum? Dotychczasowe archiwum pozostanie do czasu weryfikacji nowej kopii i usunięcia jej tymczasowego snapshotu.'),
+    '[data-backup-question]':tx('Create another dated copy or replace this archive? The existing archive is retained until the new copy is verified and its temporary snapshot removed.','Utworzyć kolejną kopię z datą czy zastąpić to archiwum? Dotychczasowe archiwum pozostanie do czasu weryfikacji nowej kopii i usunięcia jej tymczasowej migawki.'),
     '[data-backup-cancel]':tx('Cancel','Anuluj'),'[data-backup-another]':tx('Create Another Copy','Utwórz kolejną kopię'),
     '[data-backup-overwrite]':tx('Overwrite Existing','Nadpisz istniejącą'),
     '[data-submission-retry]':tx('Retry Same Request','Ponów to samo żądanie'),
