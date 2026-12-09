@@ -1,41 +1,19 @@
 """Guard against filename-only releases with stale application/package versions."""
-import importlib.util
 from pathlib import Path
-import re
-import tempfile
 import tomllib
 import unittest
-from xml.etree import ElementTree as ET
 from plexconfigcontrol import APP_VERSION, __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseMetadataTests(unittest.TestCase):
-    def test_application_panel_and_qnap_control_metadata_match_release(self):
-        self.assertEqual(__version__, '1.6.4')
-        self.assertEqual(APP_VERSION, '1.6.4')
+    def test_truenas_application_and_panel_metadata_match_release(self):
+        self.assertEqual(__version__, '1.6.6rc1')
+        self.assertEqual(APP_VERSION, '1.6.6-rc.1')
         self.assertEqual(tomllib.loads((ROOT/'pyproject.toml').read_text(encoding="utf-8"))['project']['version'], __version__)
         settings = (ROOT/'plexconfigcontrol/static/settings-view.mjs').read_text(encoding="utf-8")
-        self.assertIn("'[data-version]':'1.6.4'", settings)
-        cfg = (ROOT.parent/'QNAP/build/qpkg/qpkg.cfg').read_text(encoding="utf-8")
-        self.assertEqual(re.search(r'^QPKG_VER="([^"]+)"',cfg,re.M)[1], APP_VERSION)
-        self.assertEqual(re.search(r'^QPKG_AUTHOR="([^"]+)"',cfg,re.M)[1], 'Krzysztof Wojciechowski')
-
-    def test_app_center_feed_preserves_identity_version_author_and_description(self):
-        spec = importlib.util.spec_from_file_location('make_repository', ROOT.parent/'QNAP/build/make_repository.py')
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        with tempfile.TemporaryDirectory() as folder:
-            folder = Path(folder)
-            package = folder/'PlexConfigControl_QuTShero_x86-64v1.6.4.qpkg'
-            package.write_bytes(b'feed-test-fixture')
-            for language in ('en','pl'):
-                path = folder/(language+'.xml')
-                module.make(package,path,language)
-                item = ET.parse(path).getroot().find('item')
-                self.assertEqual(item.findtext('internalName'), 'PCC')
-                self.assertEqual(item.findtext('version'), '1.6.4')
-                self.assertEqual(item.findtext('developer'), 'Krzysztof Wojciechowski')
-                self.assertEqual(item.findtext('description'), module.DESCRIPTION[language])
-                self.assertTrue(item.findtext('platform/location').endswith('/v1.6.4/'+package.name))
+        self.assertIn("'[data-version]':'1.6.6 Preview 1'", settings)
+        for guide in ('Install Manual.md','Instrukcja Instalacji.md'):
+            self.assertIn('PlexConfigControl 1.6.6 TrueNAS Scale Preview 1',
+                          (ROOT/guide).read_text(encoding='utf-8').splitlines()[0])

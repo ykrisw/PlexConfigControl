@@ -57,13 +57,31 @@ def check_databases(staging_config, sqlite_executable, *, timeout=600, runner=su
         info=current.lstat()
         if not stat.S_ISDIR(info.st_mode):
             raise DatabaseCheckError('Unsafe staging database directory')
+    # SQLite can open sidecars before running the query. Check both database
+    # sets first so invalid input cannot cause partial staged recovery.
+    shared_memory=[]
+    for name in DATABASES:
+        for suffix in ('','-wal','-journal','-shm'):
+            path=directory/(name+suffix)
+            try:
+                info=path.lstat()
+            except FileNotFoundError as error:
+                if suffix:
+                    continue
+                raise DatabaseCheckError('Missing staged database: '+name) from error
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or (not suffix and info.st_size==0):
+                raise DatabaseCheckError('Invalid staged database or sidecar: '+name)
+            if suffix=='-shm':
+                shared_memory.append(path)
+    for path in shared_memory:
+        # SQLite rebuilds this transient WAL index. Leave WAL and rollback
+        # journals in place so opening the private copy can recover them.
+        path.unlink()
+
     results=[]
     for name in DATABASES:
         path=directory/name
         try:
-            info=path.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_size==0:
-                raise DatabaseCheckError('Missing or invalid staged database: '+name)
             # Opening staged DB may perform WAL recovery. That is intentional;
             # source archive and live configuration are never opened here.
             result=runner([str(sqlite_executable),str(path),'PRAGMA integrity_check;'],

@@ -23,7 +23,17 @@ class BrandingTests(unittest.TestCase):
         (self.source / 'app.yaml').write_text(yaml.safe_dump({'name':'ix-app','version':'1.0.0','app_version':'1.0.0'}))
         self.patch = patch.object(app_branding, 'METADATA', self.path)
         self.patch.start()
+        version = patch.object(app_branding, 'VERSION', '1.6.4')
+        version.start()
+        self.addCleanup(version.stop)
         self.addCleanup(self.patch.stop)
+
+    def test_current_preview_from_stable(self):
+        target = '1.6.5-rc.3'
+        with patch.object(app_branding, 'VERSION', target):
+            app_branding.install_icon(Mock())
+        self.assertEqual(yaml.safe_load(self.path.read_text())['version'], target)
+        self.assertEqual((self.path.parent / 'versions' / target / 'user_config.yaml').read_text(), self.compose)
 
     def test_only_icon_changes_and_mode_remains_private(self):
         regenerate = Mock()

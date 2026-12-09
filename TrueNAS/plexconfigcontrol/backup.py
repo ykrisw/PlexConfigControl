@@ -4,7 +4,9 @@ Supports new dated copies and explicitly confirmed replacement of one copy.
 Replacement preserves the old file until the new archive is verified and the
 temporary snapshot is confirmed absent. Interrupted publication blocks retries.
 """
+import shutil
 import tempfile
+from contextlib import contextmanager
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,6 +59,20 @@ class Backup:
             raise ValueError('Select and confirm the existing archive')
         return self._run(overwrite=selected,prefix=prefix)
 
+    @contextmanager
+    def _workspace(self, identifier):
+        if not self._execution_request_id:
+            with tempfile.TemporaryDirectory(prefix='backup-', dir=self.state) as directory:
+                yield Path(directory)
+            return
+        # Bind abandoned staging to the worker's durable snapshot intent.
+        workspace = self.state / ('backup-' + identifier.rsplit('@pcc-backup-', 1)[1])
+        workspace.mkdir(mode=0o700)
+        try:
+            yield workspace
+        finally:
+            shutil.rmtree(workspace)
+
     def _run(self, *, create_another=None, overwrite=None, prefix=None):
         prefix = self.archive_prefix if prefix is None else validate_prefix(prefix)
         with self._operation_guard(self.state):
@@ -91,7 +107,7 @@ class Backup:
                     raise OperationDenied('Plex is no longer confirmed RUNNING before snapshot creation')
                 identifier=snapshots.create()
                 log.write('Temporary snapshot created: '+identifier)
-                with tempfile.TemporaryDirectory(prefix='backup-',dir=self.state) as workspace:
+                with self._workspace(identifier) as workspace:
                     output=Path(workspace)/'archive.tar.gz'
                     self.progress.update('CREATING_ARCHIVE')
                     with self.snapshot_reader(identifier) as snapshot_path:

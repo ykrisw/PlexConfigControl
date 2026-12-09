@@ -99,6 +99,8 @@ class ExecutionSocketServer(socketserver.UnixStreamServer):
         action, data = message['action'], message['data']
         if action == 'plex' and data is None:
             return self.gateway.api.call('app.query', [['name', '=', 'plex']])
+        if action == 'recovery' and data is None:
+            return self.worker.recovery_status()
         if action == 'status':
             if not isinstance(data, dict) or set(data) != {'request_id'}:
                 raise InvalidExecutionRequest('Invalid status request')
@@ -161,6 +163,9 @@ class ExecutionSocketClient:
 
     def lookup(self, request):
         return self._receipt(request, lookup=True)
+
+    def recovery_status(self):
+        return self._call('recovery', None)
 
     def status(self, request_id=None):
         return self._call('status', {'request_id': request_id})

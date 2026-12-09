@@ -6,9 +6,9 @@ stage() {
         printf '\nPCC_SETUP_EVENT:{"type":"stage","code":"%s"}\n' "$1"
     fi
 }
-build_only=no
-if [ "${1-}" = '--build-update' ] && [ "$#" -eq 3 ]; then
-    build_only=yes
+update_only=no
+if [ "${1-}" = '--import-update' ] && [ "$#" -eq 3 ]; then
+    update_only=yes
     panel=$2
     worker=$3
 else
@@ -27,12 +27,13 @@ else
             *) exit 2 ;;
         esac
     done
-    panel=plexconfigcontrol:0.1.0
-    worker=plexconfigcontrol-worker:0.1.0-base
+    : "${PCC_INSTANCE:?The installer has no PCC ownership identity}"
+    panel=plexconfigcontrol:pcc-$PCC_INSTANCE
+    worker=plexconfigcontrol-worker:pcc-$PCC_INSTANCE
 fi
 [ "$(id -u)" -eq 0 ] || { printf 'Uruchom instalator jako administrator TrueNAS.\n' >&2; exit 1; }
 cd "$(dirname "$0")/.."
-if [ "$build_only" = no ]; then
+if [ "$update_only" = no ]; then
     [ -r "$config" ] || { printf 'Nie można odczytać pliku ustawień.\n' >&2; exit 1; }
     [ "$(midclt call app.query '[["name","=","plexconfigcontrol"]]' '{"select":["name"]}')" = '[]' ] || {
         printf '%s\n' 'Aplikacja plexconfigcontrol już istnieje lub nie udało się odczytać jej stanu.' >&2
@@ -45,15 +46,13 @@ $runtime
 EOF
 initializer=$PWD/design/truenas-installation/initialize-plex-sqlite.sh
 printf 'Wykryto Plex SQLite %s w obrazie %s\n' "$sqlite" "$plex"
-printf '%s\n' 'Budowanie obrazów aplikacji. Pierwsze uruchomienie może potrwać kilka minut.'
-stage BUILD_PANEL
-docker build --tag "$panel" .
-stage BUILD_WORKER
-docker build --file Dockerfile.worker --target worker-base --tag "$worker" \
-    --build-arg "PCC_PANEL_IMAGE=$panel" .
+printf '%s\n' 'Importowanie zweryfikowanych obrazów PlexConfigControl.'
+stage IMPORT_IMAGES
+python3 -m plexconfigcontrol.image_bundle load "$panel" "$worker"
 stage CHECK_RUNTIME
-cache=$(docker volume create)
-trap 'docker volume rm "$cache" >/dev/null 2>&1 || true' EXIT
+cache=pcc-probe-$(python3 -c 'from uuid import uuid4; print(uuid4().hex)')
+[ "$(python3 -m plexconfigcontrol.image_bundle probe-create "$cache")" = "$cache" ]
+trap 'python3 -m plexconfigcontrol.image_bundle probe-remove "$cache" >/dev/null 2>&1 || true' EXIT
 printf '%s\n' 'Sprawdzanie zgodności Plex SQLite i procesu wykonującego kopie.'
 docker run --rm --network none --read-only --user 0:0 --cap-drop ALL \
     --security-opt no-new-privileges:true --env "PCC_SQLITE_VERSION=$sqlite" \
@@ -68,9 +67,9 @@ docker run --rm --network none --read-only --tmpfs /tmp \
     --env PCC_PLEX_RUNTIME=/opt/pcc-plex/files \
     "$worker" --check-runtime --panel-uid 568 --plex-sqlite /usr/local/bin/pcc-plex-sqlite \
     --sqlite-version "$sqlite"
-docker volume rm "$cache" >/dev/null
+python3 -m plexconfigcontrol.image_bundle probe-remove "$cache" >/dev/null
 trap - EXIT
-[ "$build_only" = no ] || exit 0
+[ "$update_only" = no ] || exit 0
 stage REGISTER_APP
 printf '%s\n' 'Rejestracja w TrueNAS Apps i sprawdzanie gotowości panelu.'
 exec python3 -m plexconfigcontrol.host_install "$config" \

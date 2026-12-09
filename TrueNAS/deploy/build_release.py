@@ -22,7 +22,7 @@ SHORTCUTS = (
     'PlexConfigControl_Windows.cmd', 'PlexConfigControl_macOS.command',
     'PlexConfigControl_Linux.desktop',
 )
-RELEASE_NAME = 'PlexConfigControl_TrueNAS_x86-64v1.6.4.zip'
+RELEASE_NAME = 'PlexConfigControl_TrueNAS_build-input.zip'
 TRANSLATED_RUNTIME = {
     'deploy/install.sh', 'deploy/install_pl.py', 'plexconfigcontrol/host_install.py',
     'plexconfigcontrol/host_update.py', 'plexconfigcontrol/connection_repair.py',
@@ -42,7 +42,7 @@ def write_zip(path, files):
             archive.writestr(entry, content, compress_type=ZIP_DEFLATED, compresslevel=9)
 
 
-def release(commit, output):
+def release(commit, output, images_manifest=None):
     tree = git('rev-parse', f'{commit}:TrueNAS').decode().strip()
     tracked = git('ls-tree', '-r', '--name-only', '-z', f'{commit}:TrueNAS', '--', 'plexconfigcontrol')
     runtime = RUNTIME_FILES + tuple(path.decode() for path in tracked.split(b'\0') if path)
@@ -57,13 +57,18 @@ def release(commit, output):
         return translations.sub(lambda match: catalog[match[0]], text)
 
     source_files = {path: (read(path), 0o644) for path in runtime}
+    if images_manifest:
+        import json
+        proof = json.loads(images_manifest.read_text())
+        assert proof['commit'] == git('rev-parse', commit).decode().strip()
+        source_files['deploy/images.json'] = (images_manifest.read_bytes(), 0o644)
     output.mkdir(parents=True, exist_ok=True)
-    outer = {path: (read(path), 0o644) for path in ('INSTALL-EN.md', 'INSTRUKCJA-PL.md', 'LICENSE')}
+    outer = {path: (read(path), 0o644) for path in ('Install Manual.md', 'Instrukcja Instalacji.md', 'LICENSE')}
     for lang in ('pl', 'en'):
         en = lang == 'en'
         entry = 'INSTALL.sh' if en else 'INSTALUJ.sh'
         launcher = 'PlexConfigControl_Installer.py' if en else 'PlexConfigControl_Instalator.py'
-        guide = 'INSTALL-EN.md' if en else 'INSTRUKCJA-PL.md'
+        guide = 'Install Manual.md' if en else 'Instrukcja Instalacji.md'
         files = source_files.copy()
         if en:
             for name in TRANSLATED_RUNTIME:
@@ -76,7 +81,7 @@ def release(commit, output):
         )
         files[entry] = (entry_script.encode(), 0o755)
         files[guide] = (read(guide), 0o644)
-        files['BUILD-INFO.txt'] = (f'PlexConfigControl 1.6.4\nSource tree before packaging: {tree}\n'.encode(), 0o644)
+        files['BUILD-INFO.txt'] = (f'PlexConfigControl 1.6.6 TrueNAS Scale Preview 1\nSource tree before packaging: {tree}\n'.encode(), 0o644)
         checksums = ''.join(f'{hashlib.sha256(content).hexdigest()}  {name}\n'
                             for name, (content, _) in sorted(files.items()))
         files['SHA256SUMS'] = (checksums.encode(), 0o644)
@@ -106,5 +111,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('commit')
     parser.add_argument('output', type=Path)
+    parser.add_argument('--images-manifest', type=Path)
     args = parser.parse_args()
-    release(args.commit, args.output)
+    release(args.commit, args.output, args.images_manifest)

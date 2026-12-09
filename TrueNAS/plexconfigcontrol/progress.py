@@ -73,7 +73,7 @@ class Progress:
     def resolve_cleanup(self):
         """Keep the failed operation's original end time; never report success.
 
-        Caller holds the operation lock and has verified publication recovery.
+        Caller holds the operation lock and has independently verified Backup cleanup.
         Retrying after the durable state checkpoint is harmless.
         """
         with self.connect() as db:
@@ -83,7 +83,7 @@ class Progress:
                 return
             if (row['operation'] != 'BACKUP' or row['finished'] is None
                     or row['stage'] not in ('FAILED', 'CLEANUP_REQUIRED')):
-                raise ValueError('Unexpected progress during publication recovery')
+                raise ValueError('Unexpected progress during Backup recovery')
             db.execute("UPDATE progress SET stage='FAILED' WHERE id=1")
 
     def read(self,now=None):

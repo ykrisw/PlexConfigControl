@@ -15,6 +15,7 @@ import base64
 import hashlib
 import io
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -27,18 +28,19 @@ def cleanup_previous_payloads(base=Path('/var/tmp'), proc=Path('/proc')):
     import shutil
     import stat
     import fcntl
+    import re
     removed = 0
     for work in base.glob('pcc-rc.*'):
+        if not re.fullmatch(r'pcc-rc\\.[a-z0-9_]{8}', work.name):
+            continue
         try:
             info = work.lstat()
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
                 continue
             names = {p.name for p in work.iterdir()}
-            if names - {'PlexConfigControl_RC_Install', '.pcc-active'} or 'PlexConfigControl_RC_Install' not in names:
+            if names - {'PlexConfigControl_RC_Install', '.pcc-active'}:
                 continue
             package = work / 'PlexConfigControl_RC_Install'
-            if not (package / 'INSTALUJ.sh').is_file():
-                continue
             if any(p.is_symlink() or p.lstat().st_uid != os.geteuid() or not (p.is_file() or p.is_dir()) for p in work.rglob('*')):
                 continue
             marker = work / '.pcc-active'
@@ -48,6 +50,9 @@ def cleanup_previous_payloads(base=Path('/var/tmp'), proc=Path('/proc')):
                     lock = os.open(marker, os.O_RDWR | os.O_NOFOLLOW)
                     try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError: continue
+                signed_workspace = lock is not None and os.read(lock, 64) == b'PCC installer workspace v1\\n'
+                if not signed_workspace and not any((package / entry).is_file() for entry in ('INSTALUJ.sh', 'INSTALL.sh')):
+                    continue
                 busy = False
                 needle = str(work).encode()
                 for entry in proc.iterdir():
@@ -89,15 +94,26 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pcc-rc.", dir="/var/tmp") as directory:
         work = Path(directory)
         import fcntl
-        active = (work / '.pcc-active').open('x')
+        descriptor = os.open(work / '.pcc-active', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        active = os.fdopen(descriptor, 'wb')
         fcntl.flock(active.fileno(), fcntl.LOCK_EX)
-        with ZipFile(io.BytesIO(package)) as archive:
-            archive.extractall(work)
-        start = work / ENTRY_POINT
-        print("Paczka sprawdzona. Uruchamiam kreator PlexConfigControl.", flush=True)
+        active.write(b'PCC installer workspace v1\\n')
+        active.flush()
+        os.fsync(active.fileno())
+
+        def interrupted(signum, frame):
+            raise SystemExit(128 + signum)
+
+        previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGHUP, signal.SIGTERM)}
         try:
+            with ZipFile(io.BytesIO(package)) as archive:
+                archive.extractall(work)
+            start = work / ENTRY_POINT
+            print("Paczka sprawdzona. Uruchamiam kreator PlexConfigControl.", flush=True)
             return subprocess.call(["sh", str(start), *sys.argv[1:]], env=env)
         finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
             active.close()
 
 

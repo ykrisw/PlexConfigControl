@@ -155,7 +155,9 @@ def prepare(config,verifier=None):
     web=Web(config.state,archive_directory=config.archives,truenas_api=api,
             archive_deletion_enabled=execution is not None,archive_logs_enabled=False,
             execution_service=execution,archive_deleter=api.delete_archives if execution is not None else None)
-    if config.snapshot_dataset is not None:
+    if execution is not None:
+        web.recovery_inspector = api.recovery_status
+    elif config.snapshot_dataset is not None:
         if api is None:
             raise ValueError('Snapshot inspection connection is unavailable')
         web.recovery_inspector=Recovery(api,web.operation_store,web.history,config.state,config.snapshot_dataset).inspect

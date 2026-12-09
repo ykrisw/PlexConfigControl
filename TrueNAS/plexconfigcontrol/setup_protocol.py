@@ -55,12 +55,26 @@ def enable():
     emit('stage', code='CHECK_REQUIREMENTS')
 
 
-def choose_action(language="pl"):
-    emit('prompt',input_kind='action',message='Wybierz działanie dla istniejącej aplikacji.',
-         message_en='Choose an action for the existing application.',secret=False,
-         choices=[['aktualizuj','Update application' if language=='en' else 'Aktualizuj aplikację'],['napraw-polaczenie','Repair connection' if language=='en' else 'Napraw połączenie']],
-         confirmation=None,context='')
-    reply=json.loads(sys.stdin.readline())
-    if not isinstance(reply,dict) or reply.get('answer') not in ('aktualizuj','napraw-polaczenie'):
+def choose_action(language="pl", *, installed=True):
+    entries = ([('aktualizuj', 'Update application', 'Aktualizuj aplikację'),
+                ('napraw-polaczenie', 'Repair connection', 'Napraw połączenie')] if installed else
+               [('instaluj', 'Install application', 'Zainstaluj aplikację')])
+    entries.append(('odinstaluj', 'Complete Uninstall', 'Kompletna deinstalacja'))
+    emit('prompt', input_kind='action', message='Wybierz działanie.',
+         message_en='Choose an action.', secret=False,
+         choices=[[value, en if language == 'en' else pl] for value, en, pl in entries],
+         confirmation=None, context='')
+    reply = json.loads(sys.stdin.readline())
+    if not isinstance(reply, dict) or reply.get('answer') not in {entry[0] for entry in entries}:
         raise ValueError('Choose an installation action')
     return reply['answer']
+
+
+def confirm_uninstall(summary):
+    if not _enabled:
+        return input('Wpisz tak, aby usunąć PCC / Type yes to remove PCC: ').strip().lower() in ('yes', 'tak')
+    emit('prompt', input_kind='uninstall', confirmation='yes', secret=False, choices=[], context='',
+         message='Zostaną usunięte zapisane zasoby PCC. Dane Plex, archiwa, logi i snapshoty zostaną zachowane.\n' + summary,
+         message_en='Recorded PCC resources will be removed. Plex data, archives, logs and snapshots will be preserved.\n' + summary)
+    reply = json.loads(sys.stdin.readline())
+    return isinstance(reply, dict) and reply.get('answer') == 'yes'
