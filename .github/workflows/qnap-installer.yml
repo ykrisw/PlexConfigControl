@@ -43,6 +43,7 @@ jobs:
           PCC_TEST_BROWSER: ${{ matrix.browser }}
         run: |
           PCC_PROGRESS_EVIDENCE=progress-evidence python ../TrueNAS/tests/progress_pixels_e2e.py
+          python ../TrueNAS/tests/progress_clock_e2e.py
           python tests/first_run_setup_e2e.py
           python tests/qnap_login_notice_e2e.py
           python tests/qnap_archives_e2e.py

@@ -18,7 +18,7 @@ from plexconfigcontrol.qnap_eventlog import LoggedPanelHistory, panel_event, flu
 from plexconfigcontrol import qnap_restore as restore
 from plexconfigcontrol.qnap_discovery import QnapPlexInstallation
 from plexconfigcontrol.qnap_worker import check_cancelled
-from plexconfigcontrol.qnap_service import EVENT_BASE, QnapService
+from plexconfigcontrol.qnap_service import EVENT_BASE, QnapBackupService
 
 class Service:
     def __init__(self,root):
@@ -56,12 +56,12 @@ class HistoryDetails(unittest.TestCase):
             ]
             for kind,status,log in cases:
                 service.history.detail.return_value={'id':1,'kind':kind,'status':status,'log':log}
-                self.assertEqual(QnapService.history_detail(service,EVENT_BASE+1)['log'],log)
+                self.assertEqual(QnapBackupService.history_detail(service,EVENT_BASE+1)['log'],log)
             service.history.detail.return_value={'id':1,'kind':'RESTORE','status':'SUCCESS',
                 'log':'plex-restore-2026-12-09_12-00-00-12345678.log'}
-            self.assertIn('Permanent operation log is unavailable',QnapService.history_detail(service,EVENT_BASE+1)['log'])
+            self.assertIn('Permanent operation log is unavailable',QnapBackupService.history_detail(service,EVENT_BASE+1)['log'])
             service.history.detail.return_value={'id':1,'kind':'RESTORE','status':'SUCCESS','log':'../untrusted.log'}
-            self.assertEqual(QnapService.history_detail(service,EVENT_BASE+1)['log'],'Operation log is unavailable.')
+            self.assertEqual(QnapBackupService.history_detail(service,EVENT_BASE+1)['log'],'Operation log is unavailable.')
 
 
 class Restore(unittest.TestCase):

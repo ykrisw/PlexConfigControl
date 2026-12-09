@@ -43,12 +43,14 @@ class Progress:
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT * FROM progress WHERE id=1').fetchone()
-            if row is None or row['finished'] is not None:
+            cancelling_wait = row is not None and row['stage']=='WAITING_FOR_PLEX_STOP' and stage=='CANCELLED'
+            if row is None or (row['finished'] is not None and not cancelling_wait):
                 raise ValueError('No active progress record')
             if stage==row['stage'] and done<row['done']:
                 raise ValueError('Progress cannot move backwards within a stage')
+            finished = row['finished'] if cancelling_wait else now if terminal else None
             db.execute('UPDATE progress SET stage=?,done=?,total=?,updated=?,finished=? WHERE id=1',
-                       (stage,done,total,now,now if terminal else None))
+                       (stage,done,total,now,finished))
 
     def fail_closed(self, cleanup_required, now=None):
         """Override a premature terminal success when final reporting fails.
