@@ -1,6 +1,8 @@
-name: PlexConfigControl 1.6.6 QuTShero
-run-name: PlexConfigControl 1.6.6 QuTShero
+name: PlexConfigControl 1.6.7 QuTShero
+run-name: PlexConfigControl 1.6.7 QuTShero
 on:
+  push:
+    branches: [qualification/qnap-1.6.7]
   workflow_dispatch:
 defaults:
   run:
@@ -8,7 +10,7 @@ defaults:
 permissions:
   contents: read
 concurrency:
-  group: qnap-installer-1.6.6-qualification
+  group: qnap-installer-1.6.7-qualification
   cancel-in-progress: true
 jobs:
   notice-ui:
@@ -17,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
+        browser: [chromium, firefox, webkit, msedge]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,7 +44,7 @@ jobs:
         run: |
           python tests/qnap_login_notice_e2e.py
           python tests/qnap_archives_e2e.py
-          PCC_PLATFORM=qnap python ../TrueNAS/tests/visual_refresh_preview_e2e.py
+          if [[ "$PCC_TEST_BROWSER" != msedge ]]; then PCC_PLATFORM=qnap python ../TrueNAS/tests/visual_refresh_preview_e2e.py; fi
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -89,30 +91,30 @@ jobs:
                   assert "./" + name in names, name
           from pathlib import Path
           cfg = Path(".qnap-build/output/verified-qpkg/qpkg.cfg").read_text()
-          assert 'QPKG_VER="1.6.6"' in cfg
+          assert 'QPKG_VER="1.6.7"' in cfg
           assert 'QPKG_NAME="PCC"' in cfg
-          assert 'QPKG_DISPLAY_NAME="PlexConfigControl 1.6.6 QuTShero"' in cfg
+          assert 'QPKG_DISPLAY_NAME="PlexConfigControl 1.6.7 QuTShero"' in cfg
           assert 'QPKG_AUTHOR="Krzysztof Wojciechowski"' in cfg
           assert 'Plex configuration backup and restore with data verification.' in cfg
           with tarfile.open(".qnap-build/output/verified-qpkg/data.tar.gz") as archive:
               settings = archive.extractfile("./app/plexconfigcontrol/static/settings-view.mjs").read().decode()
-              assert "'[data-version]':'1.6.6'" in settings
-          print("QNAP version 1.6.6, publisher, summary, icons and refresh asset: OK")
+              assert "'[data-version]':'1.6.7'" in settings
+          print("QNAP version 1.6.7, publisher, summary, icons and refresh asset: OK")
           PY
           mkdir -p qnap-release
-          cp ".qnap-build/output/release/PlexConfigControl 1.6.6 QuTShero.qpkg" qnap-release/
+          cp ".qnap-build/output/release/PlexConfigControl 1.6.7 QuTShero.qpkg" qnap-release/
           cp .qnap-build/output/release/build-result.json qnap-release/
           cp .qnap-build/source/deploy/qnap/qpkg/icons/PCC_80.png qnap-release/PlexConfigControl_80.png
-          python build/make_repository.py "qnap-release/PlexConfigControl 1.6.6 QuTShero.qpkg" qnap-release/qnap-repository.xml en
-          python build/make_repository.py "qnap-release/PlexConfigControl 1.6.6 QuTShero.qpkg" qnap-release/qnap-repository-pl.xml pl
+          python build/make_repository.py "qnap-release/PlexConfigControl 1.6.7 QuTShero.qpkg" qnap-release/qnap-repository.xml en
+          python build/make_repository.py "qnap-release/PlexConfigControl 1.6.7 QuTShero.qpkg" qnap-release/qnap-repository-pl.xml pl
           cd qnap-release
-          sha256sum "PlexConfigControl 1.6.6 QuTShero.qpkg" > SHA256SUMS_QNAP
+          sha256sum "PlexConfigControl 1.6.7 QuTShero.qpkg" > SHA256SUMS_QNAP
       - name: Verify fresh install using the actual packaged server and service UID
-        run: sudo --preserve-env=GITHUB_ACTIONS "$(command -v python)" tests/packaged_install_e2e.py "qnap-release/PlexConfigControl 1.6.6 QuTShero.qpkg"
+        run: sudo --preserve-env=GITHUB_ACTIONS "$(command -v python)" tests/packaged_install_e2e.py "qnap-release/PlexConfigControl 1.6.7 QuTShero.qpkg"
       - name: Retain source and built installer
         uses: actions/upload-artifact@v4
         with:
-          name: PlexConfigControl 1.6.6 QuTShero-build
+          name: PlexConfigControl 1.6.7 QuTShero-build
           path: QNAP/qnap-release/
           retention-days: 7
           if-no-files-found: error
@@ -122,17 +124,17 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: PlexConfigControl 1.6.6 QuTShero-build
+          name: PlexConfigControl 1.6.7 QuTShero-build
           path: release
       - name: Verify the downloaded QPKG
         working-directory: release
         run: |
           sha256sum --strict -c SHA256SUMS_QNAP
-          echo "::notice title=Installer bytes::$(stat -c %s "PlexConfigControl 1.6.6 QuTShero.qpkg")"
+          echo "::notice title=Installer bytes::$(stat -c %s "PlexConfigControl 1.6.7 QuTShero.qpkg")"
           echo "::notice title=QNAP sha256::$(cat SHA256SUMS_QNAP)"
       - uses: actions/upload-artifact@v4
         with:
-          name: PlexConfigControl 1.6.6 QuTShero
+          name: PlexConfigControl 1.6.7 QuTShero
           path: release/*
           retention-days: 90
           if-no-files-found: error
