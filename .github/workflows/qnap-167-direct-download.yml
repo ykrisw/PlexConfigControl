@@ -1,0 +1,35 @@
+name: Direct download of the qualified QNAP 1.6.7 installer
+on:
+  push:
+    branches: [qualification/qnap-1.6.7]
+    paths: [.github/workflows/qnap-167-direct-download.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Retrieve the qualified installer without rebuilding
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48252867110
+          name: PlexConfigControl 1.6.7 QuTShero
+          path: release
+      - name: Verify the qualified package
+        working-directory: release
+        run: printf '%s  %s\n' '317b171bcda15001517b238fad64658da05d5462ab83af8f2f33c98ffe256807' 'PlexConfigControl 1.6.7 QuTShero.qpkg' | sha256sum --strict -c
+      - name: Deliver the original QPKG without a ZIP wrapper
+        id: raw
+        uses: actions/upload-artifact@v7
+        with:
+          path: release/PlexConfigControl 1.6.7 QuTShero.qpkg
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+      - name: Check the digest reported by the artifact service
+        env:
+          ARTIFACT_DIGEST: ${{ steps.raw.outputs.artifact-digest }}
+        run: test "$ARTIFACT_DIGEST" = '317b171bcda15001517b238fad64658da05d5462ab83af8f2f33c98ffe256807'
