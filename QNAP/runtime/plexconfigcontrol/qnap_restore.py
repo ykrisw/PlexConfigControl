@@ -557,13 +557,18 @@ class QnapRestore:
             if s.api is None:raise QnapRestoreError('Sign in to QNAP before confirming Restore')
             if data['action']=='rollback':
                 stopped(self.installation())
+            previous_action=self.record.get('review_action')
+            previous_start=self.job.get('review_started')
             self.record['review_action']=data['action']
-            self.record.pop('rollback_result',None)
-            self.job.update(review_started=s.clock());s._save()
+            self.job['review_started']=s.clock()
+            try:s._save()
+            except Exception:
+                self.record['review_action']=previous_action;self.job['review_started']=previous_start
+                raise
             s.busy=True
             try:threading.Thread(target=self._review,name='pcc-restore-review',daemon=False).start()
             except Exception:
-                s.busy=False;self.job.pop('review_started',None);self.record['review_action']=None;s._save();raise
+                s.busy=False;self.record['review_action']=previous_action;self.job['review_started']=previous_start;s._save();raise
             return {'accepted':True}
 
     def _review(self):
