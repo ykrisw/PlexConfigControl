@@ -600,6 +600,7 @@ class QnapRestore:
                 log.flush();os.fsync(log.fileno());log.close();log=None
                 s.history.add('RESTORE_CONFIRMATION','SUCCESS',self.job['log'],self.job['archive'])
                 self.record['review_action']=None
+                self.record.pop('rollback_result',None)
                 self.job.update(state=self.record['review_previous_state'],stage='COMPLETED',error=None,finished=s.clock());s._save()
         except BaseException as error:
             self.job['error']=str(error) if isinstance(error,QnapRestoreError) else type(error).__name__
