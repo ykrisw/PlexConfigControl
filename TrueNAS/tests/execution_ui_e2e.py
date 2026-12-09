@@ -251,7 +251,7 @@ def restore_case(browser, output, language, theme, width):
         expect(page.locator('input[type=radio]').first).to_be_disabled()
         expect(bar).to_be_visible()
         notice=page.locator('[data-validation-notice]')
-        expect(notice).to_contain_text('jest w toku' if language=='pl' else 'is in progress')
+        expect(notice).to_contain_text('Trwa przywracanie konfiguracji' if language=='pl' else 'is in progress')
         border='rgb(255, 103, 21)' if theme=='light' else 'rgb(229, 179, 33)'
         expect(notice).to_have_css('border-top-color',border)
         fixture.progress.update(stage='STAGING_ARCHIVE',stage_percent=62.5)
