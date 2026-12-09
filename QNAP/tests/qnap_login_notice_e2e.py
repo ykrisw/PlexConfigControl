@@ -94,7 +94,7 @@ with sync_playwright() as p:
     trigger=page.locator('[data-restore-accept]')
     dialog=page.locator('.pcc-qnap-dialog')
     trigger.click()
-    expect(dialog.get_by_role('heading')).to_have_text('Verify Plex and confirm')
+    expect(dialog.get_by_role('heading')).to_have_text('Confirm Plex is working correctly')
     expect(dialog.locator('[type=submit]')).to_have_text('Confirm')
     expect(dialog.locator('[data-cancel]')).to_have_text('Cancel')
     dialog.locator('[data-cancel]').click()

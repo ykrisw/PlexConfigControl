@@ -1,4 +1,4 @@
-import {progressDescription} from './operation-workspace.mjs';
+import {operationProgress,progressDescription} from './operation-workspace.mjs';
 import {normalizeOutcome} from './operation-outcome.mjs';
 const polish={
   'Regular archive file required':'Archiwum musi być zwykłym plikiem.',
@@ -41,7 +41,7 @@ export function restorePresentation(state,language='en'){
   const details=restore?operation.validation_details:null;
   let notice=restoreError(state.error,language);
   if(!notice&&['FAILED','INTERRUPTED'].includes(details?.status))notice=restoreError(details.reason,language);
-  if(!notice&&executing)notice=tx('Restore is in progress. Plex will not be started by this panel.','Trwa przywracanie konfiguracji. Panel nie uruchomi Plex.');
+  if(!notice&&executing&&state.snapshot?.operation?.progress?.stage!=='ROLLING_BACK')notice=tx('Start Plex manually after Restore.','Po przywróceniu uruchom Plex ręcznie.');
   if(!notice&&(unresolved||phase==='RECOVERY_REQUIRED'))notice=tx('Recovery or cleanup must be completed before continuing.','Przed kontynuowaniem trzeba zakończyć odzyskiwanie lub sprzątanie.');
   const readiness=state.snapshot?.readiness;
   if(!notice&&waiting){
@@ -63,21 +63,25 @@ export function restorePresentation(state,language='en'){
         tx('Archive validated and Plex is stopped. Restore execution is disabled in this installation.','Archiwum zweryfikowane i Plex zatrzymany. Wykonywanie przywracania jest wyłączone w tej instalacji.'):
       reasons[readiness?.reason]||tx('Checking Restore readiness…','Sprawdzanie gotowości przywracania…');
   }
-  const progress=state.snapshot?.operation?.progress;
+  const progress=operationProgress(state.snapshot?.operation,'RESTORE');
   let progressLabel='';
   if(restore&&phase==='VALIDATING'&&progress){
-    const stages={READING_ARCHIVE:tx('Reading archive files','Odczyt plików archiwum'),CHECKING_GZIP:tx('Checking gzip stream','Sprawdzanie strumienia gzip'),HASHING_ARCHIVE:tx('Calculating archive checksum','Obliczanie sumy kontrolnej archiwum')};
+    const stages={STAGING_ARCHIVE:tx('Preparing a temporary copy','Przygotowywanie kopii tymczasowej'),
+      VERIFYING_RESTORE:tx('Comparing the extracted files','Porównywanie rozpakowanych plików'),
+      FINALIZING_VALIDATION:tx('Finishing archive verification…','Kończenie weryfikacji archiwum…'),
+      READING_ARCHIVE:tx('Reading archive files','Odczyt plików archiwum'),CHECKING_GZIP:tx('Checking gzip stream','Sprawdzanie strumienia gzip'),HASHING_ARCHIVE:tx('Calculating archive checksum','Obliczanie sumy kontrolnej archiwum')};
     progressLabel=stages[progress.stage]||tx('Archive validation','Weryfikacja archiwum');
   }
   if(executing&&progress?.operation==='RESTORE'&&progress.active===true){
-    const stages={PREPARING:tx('Preparing Restore','Przygotowanie przywracania'),
+    const stages={CONFIRMING_RESTORE:tx('Removing the previous configuration','Usuwanie poprzedniej konfiguracji'),
+      PREPARING:tx('Preparing Restore','Przygotowanie przywracania'),
       STAGING_ARCHIVE:tx('Copying the archive to temporary storage','Kopiowanie archiwum do katalogu tymczasowego'),
       CREATING_SNAPSHOT:tx('Creating emergency snapshot','Tworzenie migawki awaryjnej'),
       RESTORING:tx('Restoring configuration','Przywracanie konfiguracji'),
       VERIFYING_RESTORE:tx('Verifying restored configuration','Weryfikacja przywróconej konfiguracji'),
       ROLLING_BACK:tx('Recovering previous configuration','Odzyskiwanie poprzedniej konfiguracji'),
       REMOVING_SNAPSHOT:tx('Removing emergency snapshot','Usuwanie migawki awaryjnej')};
-    progressLabel=stages[progress.stage]||tx('Restore in progress','Trwa przywracanie konfiguracji');
+    progressLabel=stages[progress.stage]||tx('Finishing Restore…','Kończenie przywracania…');
   }
   return {notice,progressLabel,progressText:progressLabel ? progressDescription(progressLabel,progress,language) : '',waiting,active,
     validateDisabled:state.snapshot?.capabilities?.archive_validation===false||!state.selected||state.busy||!operation||waiting||active,

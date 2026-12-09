@@ -1,4 +1,4 @@
-"""Confined first-install output setup; no adoption or permission repair."""
+"""Confined output setup without permission repair."""
 import os
 import errno
 import stat
@@ -104,6 +104,30 @@ def _bound_parent(path, held_fd):
             raise DestinationChanged('Destination parent path was replaced')
     finally:
         os.close(current_fd)
+
+
+def reuse_destination(parent, *, forbidden_paths=(), folder_name=DEFAULT_FOLDER):
+    """Pin an existing destination and Logs without creating or modifying either."""
+    parent, parent_fd = _parent(parent, forbidden_paths, folder_name)
+    try:
+        root_fd = os.open(folder_name, FLAGS, dir_fd=parent_fd)
+        try:
+            root = _same(parent_fd, folder_name, root_fd)
+            logs_fd = os.open('Logs', FLAGS, dir_fd=root_fd)
+            try:
+                logs = _same(root_fd, 'Logs', logs_fd)
+                if root.st_dev != os.fstat(parent_fd).st_dev or logs.st_dev != root.st_dev:
+                    raise UnsafeDestination('Existing archive or Logs directory crosses a filesystem boundary')
+                _same(parent_fd, folder_name, root_fd)
+                _bound_parent(parent, parent_fd)
+                return Destination(parent/folder_name, parent/folder_name/'Logs',
+                                   root.st_dev, root.st_ino, logs.st_dev, logs.st_ino)
+            finally:
+                os.close(logs_fd)
+        finally:
+            os.close(root_fd)
+    finally:
+        os.close(parent_fd)
 
 
 def create_destination(parent, *, forbidden_paths=(), folder_name=DEFAULT_FOLDER):

@@ -1,6 +1,6 @@
 import {renderConnectionNotice} from './connection-notice.mjs';
 import {backupSubmission} from './archive-labels.mjs';
-import {mountOperationWorkspace,activeExecution,mountStageProgress,mountProgressText} from './operation-workspace.mjs';
+import {mountOperationWorkspace,activeExecution,mountStageProgress,mountProgressText,operationProgress} from './operation-workspace.mjs';
 import {submissionText} from './submission-controller.mjs';
 import {backupResult} from './operation-outcome.mjs';
 import {mountRecoveryView} from './recovery-view.mjs';
@@ -69,6 +69,8 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
     PREPARING:tx('Preparing backup…','Przygotowywanie kopii…'),
     CREATING_SNAPSHOT:tx('Creating a temporary snapshot…','Tworzenie tymczasowej migawki…'),
     CREATING_ARCHIVE:tx('Creating the archive…','Tworzenie archiwum…'),
+    FINALIZING:tx('Finishing backup…','Kończenie kopii zapasowej…'),
+    FINALIZING_VALIDATION:tx('Finishing archive verification…','Kończenie weryfikacji archiwum…'),
     VERIFYING_ARCHIVE:tx('Verifying the archive…','Weryfikowanie archiwum…'),
     REMOVING_SNAPSHOT:tx('Removing the temporary snapshot…','Usuwanie tymczasowej migawki…'),
     PUBLISHING_ARCHIVE:tx('Saving the verified archive…','Zapisywanie zweryfikowanego archiwum…'),
@@ -107,7 +109,11 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
       active:active||recoveryVisible,snapshot,
       result:result.textContent||find('[data-submission-text]').textContent,
     });
-    const stage=snapshot?.progress;
+    const stage=operationProgress(snapshot,'BACKUP');
+    const reviewingStatus=Boolean(value.submission.canCheck||value.manualCheck);
+    const hasProgress=stage?.active===true && stage.operation==='BACKUP';
+    find('[data-submission-text]').hidden=hasProgress;
+    if (hasProgress && !reviewingStatus) find('[data-submission]').hidden=true;
     const progressLabel=unavailable&&locked
       ? tx('Connection to PlexConfigControl was lost. Backup status is unconfirmed.','Utracono połączenie z PlexConfigControl. Stan kopii jest niepotwierdzony.')
       : locked&&!recoveryVisible
@@ -117,7 +123,7 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
           ? stages[stage.stage]||tx('Backup in progress…','Trwa tworzenie kopii zapasowej…')
           : find('[data-submission]').hidden?tx('Waiting for backup status…','Oczekiwanie na stan kopii…'):''
       : '';
-    showProgressText(progressLabel,locked&&!recoveryVisible&&!unavailable&&stage?.operation==='BACKUP'?stage:null);
+    showProgressText(progressLabel,locked&&!recoveryVisible?(unavailable?undefined:stage?.operation==='BACKUP'?stage:null):null);
     showProgress(locked&&!recoveryVisible&&!unavailable,stage);
     prefix.disabled=locked||backupDialog.open;
     const checking=value.manualCheck==='CHECKING',checkButton=find('[data-submission-check]');

@@ -181,3 +181,29 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(en['code'],code);self.assertEqual(pl['code'],code)
                 self.assertNotEqual(en['message'],pl['message'])
                 self.assertNotIn('secret',en['message']+pl['message'])
+
+
+
+class DestinationReuseTests(unittest.TestCase):
+    def test_existing_archive_and_log_remain_untouched(self):
+        from plexconfigcontrol.storage import reuse_destination, verify_destination
+        with tempfile.TemporaryDirectory() as temp:
+            parent = Path(temp)
+            root = parent/'Plex Config'
+            logs = root/'Logs'
+            logs.mkdir(parents=True)
+            archive = root/'PlexConfig_2026.12.09_12.00.00.tar.gz'
+            log = logs/'original.log'
+            archive.write_bytes(b'existing archive')
+            log.write_bytes(b'existing log')
+            paths = (root,logs,archive,log)
+            before = [(path.stat().st_ino,path.stat().st_mode,path.stat().st_uid,path.stat().st_mtime_ns) for path in paths]
+            destination = reuse_destination(parent,folder_name=root.name)
+            self.assertTrue(verify_destination(destination))
+            self.assertEqual(archive.read_bytes(),b'existing archive')
+            self.assertEqual(log.read_bytes(),b'existing log')
+            self.assertEqual(before, [(path.stat().st_ino,path.stat().st_mode,path.stat().st_uid,path.stat().st_mtime_ns) for path in paths])
+            logs.rename(root/'original-logs')
+            logs.symlink_to(root/'original-logs',target_is_directory=True)
+            with self.assertRaises(OSError):
+                reuse_destination(parent,folder_name=root.name)

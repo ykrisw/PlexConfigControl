@@ -53,6 +53,6 @@ test('execution preparing before snapshot is active rather than a manual-stop wa
   source.snapshot.operation.progress={operation:'RESTORE',stage:'RESTORING',active:true,done:0,total:null,elapsed_seconds:17.8};
   const view=restorePresentation(source,'pl');
   assert.equal(view.waiting,false);assert.equal(view.active,true);assert.equal(view.cancelVisible,false);
-  assert.match(view.notice,/Trwa przywracanie konfiguracji/);assert.match(view.progressText,/Przywracanie konfiguracji · 0:17/);
+  assert.match(view.notice,/Po przywróceniu uruchom Plex ręcznie/);assert.match(view.progressText,/Przywracanie konfiguracji · 0:17/);
   assert.doesNotMatch(view.progressText,/bytes|bajt|%/);
 });

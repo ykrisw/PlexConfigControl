@@ -14,7 +14,7 @@ export function mountPanelShell(root, {onNavigate = () => {}, theme = 'System'} 
   root.replaceChildren(link);
   root.classList.add('pcc-shell');
   const header = document.createElement('header'); header.className = 'pcc-header';
-  header.innerHTML = '<div class="pcc-brand"><svg class="pcc-logo" viewBox="0 0 24 28" aria-hidden="true"><path d="M12 2 3 6v7c0 6 4 10 9 13 5-3 9-7 9-13V6Z" fill="none" stroke="currentColor" stroke-width="3"/><path d="m7 13 3 3 7-7" fill="none" stroke="currentColor" stroke-width="3"/></svg><span>PlexConfigControl TrueNAS Scale <small class="pcc-brand-version">v1.6.7 Preview 4</small></span></div>';
+  header.innerHTML = '<div class="pcc-brand"><svg class="pcc-logo" viewBox="0 0 24 28" aria-hidden="true"><path d="M12 2 3 6v7c0 6 4 10 9 13 5-3 9-7 9-13V6Z" fill="none" stroke="currentColor" stroke-width="3"/><path d="m7 13 3 3 7-7" fill="none" stroke="currentColor" stroke-width="3"/></svg><span>PlexConfigControl TrueNAS Scale <small class="pcc-brand-version">v1.6.7 Preview 5</small></span></div>';
   const nav = document.createElement('nav'); nav.className = 'pcc-nav';
   nav.setAttribute('role', 'tablist'); nav.setAttribute('aria-label', 'Main navigation');
   const main = document.createElement('main'); main.className = 'pcc-main';

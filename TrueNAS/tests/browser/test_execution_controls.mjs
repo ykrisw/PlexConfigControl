@@ -105,3 +105,21 @@ test('Restore readiness, capability and changed digest invalidate the open confi
   view.snapshot.capabilities.restore_execute=true;view.snapshot.operation.operation.archive_identity='c'.repeat(64);view.snapshot.operation.operation.validation_details.sha256='c'.repeat(64);
   assert.equal(await view.controller.execute(shown,'RESTORE'),false);assert.equal(view.posts.length,0);view.controller.dispose();
 });
+
+test('operation clock keeps whole seconds monotonic through late polls and stage changes',async()=>{
+  const {createProgressClock,trackOperationResponse}=await import('../../plexconfigcontrol/static/operation-workspace.mjs');
+  let now=1000, wall=10000;
+  const clock=createProgressClock(()=>now,()=>wall);
+  const stage={started:500,operation:'BACKUP',active:true,elapsed_seconds:110.5};
+  const sampled=trackOperationResponse({progress:stage},500,1000).progress;
+  assert.equal(Math.floor(clock(sampled)),110);
+  for(let second=111;second<=117;second++){
+    now+=1000;wall+=1000;
+    const noisy={...stage,elapsed_seconds:second-(second%2?2:0),stage:'FINALIZING_VALIDATION',sampled_at:now};
+    assert.equal(Math.floor(clock(noisy)),second);
+  }
+  now+=250;wall+=60000;
+  assert.equal(Math.floor(clock({...stage,elapsed_seconds:177,sampled_at:now})),177);
+  assert.equal(Math.floor(clock({...stage,started:680,elapsed_seconds:1,sampled_at:now})),1);
+  assert.equal(clock({...stage,active:false}),undefined);
+});

@@ -190,7 +190,11 @@ def _prepare(api, settings, *, provisioned=False, managed_private=False):
     if archive_dataset == apps_dataset or archive_dataset.startswith(apps_dataset + '/'):
         raise InstallError('Choose archive storage outside the managed Apps dataset')
     storage = plan_storage(api, archive_parent, manual_source=data.pop('manual_source', None),
-                           folder_name=data.pop('folder_name', None), archive_prefix=data.pop('archive_prefix', None))
+                           folder_name=data.pop('folder_name', None), archive_prefix=data.pop('archive_prefix', None),
+                           reuse_existing=managed_private)
+    if storage.existing and any(_zfs(api, str(path)) != (archive_dataset, archive_mount)
+                                for path in (storage.existing.root, storage.existing.logs)):
+        raise InstallError('The existing archive and Logs folders must be on the selected archive dataset')
     private_sources = {field: data[field] for field in PRIVATE_FILES}
     if managed_private:
         data.update({field: str(Path(state).with_name('pcc') / filename)
@@ -212,7 +216,7 @@ def prepare(api, settings, *, provisioned=False):
 
 
 def prepare_compose(api, settings, expected, *, confirmed=False, managed_private=False):
-    """Create the selected output once and render Compose after verifying both mounts."""
+    """Bind the selected output and render Compose after verifying both mounts."""
     if confirmed is not True or os.geteuid() != 0:
         raise InstallError('Explicit administrator confirmation is required')
     current = _prepare(api, settings, provisioned=True, managed_private=managed_private)
@@ -234,7 +238,8 @@ def prepare_compose(api, settings, expected, *, confirmed=False, managed_private
         os.fsync(fd)
         destination = create_storage(api, plan)
         if (str(destination.root) != deployment.archives or not verify_destination(destination)
-                or _zfs(api, deployment.archives) != archive_filesystem):
+                or _zfs(api, deployment.archives) != archive_filesystem
+                or plan.existing and _zfs(api, str(destination.logs)) != archive_filesystem):
             raise InstallError('The selected archive destination could not be verified')
         save_naming(path, plan.naming)
         os.chown('output-naming.json', UID, UID, dir_fd=fd, follow_symlinks=False)
@@ -267,7 +272,8 @@ def prepare_catalog(api, settings, expected, values, template_root, version, out
     output.mkdir(mode=0o700)  # Exclusive reservation. Never overwrite a prior export.
     destination = create_storage(api, plan)
     if (str(destination.root) != deployment.archives or not verify_destination(destination)
-            or _zfs(api, deployment.archives) != archive_filesystem):
+            or _zfs(api, deployment.archives) != archive_filesystem
+                or plan.existing and _zfs(api, str(destination.logs)) != archive_filesystem):
         raise InstallError('The selected archive destination could not be verified')
     for name, body in files.items():
         path = output/name

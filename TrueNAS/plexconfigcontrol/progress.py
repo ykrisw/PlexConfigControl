@@ -7,7 +7,7 @@ STAGES = {'PREPARING','CREATING_SNAPSHOT','CREATING_ARCHIVE','VERIFYING_ARCHIVE'
           'WAITING_FOR_PLEX_STOP','RESTORING','VERIFYING_RESTORE','ROLLING_BACK',
           'REMOVING_SNAPSHOT','COMPLETED','FAILED','CLEANUP_REQUIRED',
           'READING_ARCHIVE','CHECKING_GZIP','HASHING_ARCHIVE','CANCELLED','PUBLISHING_ARCHIVE',
-          'STAGING_ARCHIVE'}
+          'STAGING_ARCHIVE','FINALIZING_VALIDATION'}
 
 class Progress:
     def __init__(self,state_directory):
@@ -39,7 +39,7 @@ class Progress:
         if total is not None and (type(total) is not int or total<=0 or done>total):
             raise ValueError('Invalid total')
         now=time.time() if now is None else now
-        terminal=stage in ('COMPLETED','FAILED','CLEANUP_REQUIRED','CANCELLED')
+        terminal=stage in ('COMPLETED','FAILED','CLEANUP_REQUIRED','CANCELLED','WAITING_FOR_PLEX_STOP')
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT * FROM progress WHERE id=1').fetchone()

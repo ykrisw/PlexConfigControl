@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from .plex_storage import PlexStorage, StorageDiscoveryError, discover_plex_storage
 from .naming import Naming
-from .storage import inspect_destination, create_destination, RenameRequired
+from .storage import Destination, inspect_destination, create_destination, reuse_destination, RenameRequired
 
 
 @dataclass(frozen=True)
@@ -11,9 +11,10 @@ class InstallationStoragePlan:
     parent: str
     plex: PlexStorage
     naming: Naming = Naming()
+    existing: Destination | None = None
 
 
-def plan_storage(api, parent, *, manual_source=None, folder_name=None, archive_prefix=None):
+def plan_storage(api, parent, *, manual_source=None, folder_name=None, archive_prefix=None, reuse_existing=False):
     naming=Naming.from_input(folder_name,archive_prefix)
     plex=discover_plex_storage(api,manual_source=manual_source)
     # Current emergency rollback operates on a whole dataset. Never silently
@@ -22,9 +23,13 @@ def plan_storage(api, parent, *, manual_source=None, folder_name=None, archive_p
         raise StorageDiscoveryError('DEDICATED_PLEX_DATASET_REQUIRED')
     parent=str(Path(parent))
     inspected=inspect_destination(parent,folder_name=naming.folder_name,forbidden_paths=(plex.source,'/mnt/TrueNAS/TrueNAS/PBS-Data'))
+    existing=None
     if inspected.get('status')=='RENAME_REQUIRED':
-        raise RenameRequired('Rename the existing selected backup directory before continuing')
-    return InstallationStoragePlan(parent,plex,naming)
+        if not reuse_existing:
+            raise RenameRequired('Rename the existing selected backup directory before continuing')
+        existing=reuse_destination(parent,folder_name=naming.folder_name,
+                                   forbidden_paths=(plex.source,'/mnt/TrueNAS/TrueNAS/PBS-Data'))
+    return InstallationStoragePlan(parent,plex,naming,existing)
 
 
 def create_storage(api, plan):
@@ -34,7 +39,14 @@ def create_storage(api, plan):
     # enduring grant of authority; the worker must recheck before each operation.
     if discover_plex_storage(api,manual_source=plan.plex.source if plan.plex.storage_type=='manual' else None)!=plan.plex:
         raise StorageDiscoveryError('PLEX_STORAGE_CHANGED')
-    return create_destination(plan.parent,folder_name=plan.naming.folder_name,forbidden_paths=(plan.plex.source,'/mnt/TrueNAS/TrueNAS/PBS-Data'))
+    options={'folder_name':plan.naming.folder_name,
+             'forbidden_paths':(plan.plex.source,'/mnt/TrueNAS/TrueNAS/PBS-Data')}
+    if plan.existing is not None:
+        current=reuse_destination(plan.parent,**options)
+        if current!=plan.existing:
+            raise StorageDiscoveryError('ARCHIVE_DESTINATION_CHANGED')
+        return current
+    return create_destination(plan.parent,**options)
 
 
 def manual_path_prompt(error, language='en'):
