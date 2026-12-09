@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 
-from PIL import Image, ImageColor
+from PIL import Image, ImageCms, ImageColor
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
@@ -27,10 +27,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
 
-def screenshot(driver):
-    image = Image.open(io.BytesIO(driver.get_screenshot_as_png())).convert('RGB')
-    width, height = driver.execute_script('return [window.innerWidth,window.innerHeight]')
-    return image.resize((width, height), Image.Resampling.BOX)
+def rendered_element(driver, element, output=None):
+    driver.execute_async_script('const done=arguments[0]; requestAnimationFrame(()=>requestAnimationFrame(done));')
+    width, height = driver.execute_script("""const rect=arguments[0].getBoundingClientRect();
+        return [rect.width,rect.height];""", element)
+    image = Image.open(io.BytesIO(element.screenshot_as_png))
+    profile = image.info.get('icc_profile')
+    if profile:
+        image = ImageCms.profileToProfile(image, io.BytesIO(profile), ImageCms.createProfile('sRGB'), outputMode='RGB')
+    else:
+        image = image.convert('RGB')
+    assert abs(image.height / image.width - height / width) <= 2 / width, (image.size, width, height)
+    if output:
+        image.save(output)
+    return image.resize((round(width), round(height)), Image.Resampling.BOX)
 
 
 def check(driver, url, output):
@@ -47,20 +57,23 @@ def check(driver, url, output):
                 driver.execute_script('renderPcc(arguments[0])', dict(stages=fixture.STAGES, theme=theme, language=language))
                 bars = driver.find_elements(By.CSS_SELECTOR, 'main progress')
                 for bar, value in zip(bars, (10, 50, 90)):
-                    x, y, w, h = driver.execute_script('''arguments[0].value=arguments[1];
-                        const r=arguments[0].getBoundingClientRect(); return [r.x,r.y,r.width,r.height]''', bar, value)
-                    image = screenshot(driver)
-                    assert h == 16, (width, theme, value, h)
-                    for offset in range(16):
-                        assert fixture.same(image.getpixel((round(x+w*value/200),round(y)+offset)),accent), (width,theme,value,'fill',offset)
-                        assert fixture.same(image.getpixel((round(x+w*(100+value)/200),round(y)+offset)),track), (width,theme,value,'track',offset)
-                x, y, w, h = driver.execute_script('''const bar=arguments[0]; bar.removeAttribute('value');
+                    driver.execute_script('arguments[0].value=arguments[1]', bar, value)
+                    target = output/f'{width}-{theme}-{language}-{value}.png'
+                    image = rendered_element(driver,bar,target)
+                    w,h = image.size
+                    assert h == 16, (width, theme, value, image.size)
+                    for column, expected, section in ((round(w*value/200),accent,'fill'),
+                                                      (round(w*(100+value)/200),track,'track')):
+                        pixels = [image.getpixel((column,y)) for y in range(h)]
+                        assert all(fixture.same(color,expected) for color in pixels), (width,theme,value,section,expected,pixels)
+                driver.execute_script("""const bar=arguments[0]; bar.removeAttribute('value');
                     const style=document.createElement('style');
                     style.textContent='.pcc-stage-progress::after{animation-play-state:paused!important;animation-delay:-1.5s!important}';
-                    document.head.append(style); const r=bar.getBoundingClientRect(); return [r.x,r.y,r.width,r.height];''',bars[3])
-                image = screenshot(driver)
-                assert h == 16 and any(all(fixture.same(image.getpixel((column,round(y)+row)),accent)
-                                           for row in range(16)) for column in range(round(x),round(x+w)))
+                    document.head.append(style);""",bars[3])
+                image = rendered_element(driver,bars[3],output/f'{width}-{theme}-{language}-animated.png')
+                w,h=image.size
+                assert h == 16 and any(all(fixture.same(image.getpixel((column,row)),accent)
+                                           for row in range(16)) for column in range(w)), (width,theme,image.size,'animation')
                 wait.until(lambda browser: int(browser.find_element(By.CSS_SELECTOR,'main section p').text.rsplit(':',1)[-1]) > 0)
                 driver.save_screenshot(str(output/f'{width}-{theme}-{language}.png'))
     print('Safari: 36 rendered determinate checks and 12 rendered animated checks; timer advanced —', output.name)
