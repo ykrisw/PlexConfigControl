@@ -13,6 +13,10 @@ PRODUCT = "PlexConfigControl 1.6.7 QuTShero"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_SHA256 = "6d71dd5161101fcc8dba84c9ec6181ffa50ac2ff9e66678c18653d48a233b0e9"
 PANEL_WORDING = {
+    "usunięcie snapshotu": "usunięcie migawki",
+    "zapisanego snapshotu": "zapisanej migawki",
+    "tworzenia snapshotów": "tworzenia migawek",
+    "wskazanego snapshotu": "wskazanej migawki",
     'Restore nie powiodło się przed zapisem konfiguracji. Zapisany snapshot': 'Przywracanie nie powiodło się przed zapisem konfiguracji. Zapisana migawka',
     'Rollback został zweryfikowany. Restore nadal ma wynik FAILED; sprawdź pozostały snapshot i sprzątanie.': 'Zweryfikowano powrót do poprzedniej konfiguracji. Przywracanie pozostaje nieudane. Sprawdź pozostałą migawkę i stan sprzątania.',
     'usunięcie snapshotu': 'usunięcie migawki',
@@ -150,6 +154,19 @@ def patch_plex_confirmation(text):
   };
 };
 """+text[end:]
+    start=text.index('recover.onclick=()=>{')
+    end=text.index('rollback.onclick=()=>{',start)
+    recover=text[start:end].replace('<p>${tx(', '<p data-recovery-status>${tx(')
+    recover=recover.replace("  f.onsubmit=event=>{event.preventDefault();void submit", """  render();void poll();
+  f.onsubmit=event=>{event.preventDefault();
+    if(working||info?.busy||(info?.recovery_requires_stop&&info?.plex_state!=='STOPPED'))return;
+    void submit""")
+    text=text[:start]+recover+text[end:]
+    text=text.replace("  placeControls();\n  auth.disabled", """  if(dialog.querySelector('[data-recovery-status]'))
+    dialog.querySelector('[type=submit]').disabled=working||info?.busy||
+      Boolean(info?.recovery_requires_stop&&info?.plex_state!=='STOPPED');
+  placeControls();
+  auth.disabled""")
     text=text.replace("}catch(failure){if(authenticated)error.textContent=failure.message;}",
                       "}catch(failure){if(info)info.plex_state='UNKNOWN';render();if(authenticated)error.textContent=failure.message;}")
     text=text.replace("},5000);","},2000);")

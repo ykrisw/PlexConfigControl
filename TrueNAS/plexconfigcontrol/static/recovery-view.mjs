@@ -14,12 +14,12 @@ export function mountRecoveryView(root,client,{language='en'}={}){
     const outcome=find('[data-recovery-outcome]');outcome.textContent=recoveryOutcome(state.data,language);outcome.hidden=!outcome.textContent;
     find('[data-recovery-snapshot]').textContent=state.data?.snapshot_id?
       `${tx('Recorded snapshot','Zapisany snapshot')}: ${state.data.snapshot_id}`:
-      state.data?.snapshot_state==='NONE'?tx('No snapshot is recorded.','Nie zapisano snapshotu.'):
-      tx('Snapshot identity is not confirmed. Check the operation details.','Nie potwierdzono identyfikatora snapshotu. Sprawdź szczegóły operacji.');
-    const labels={PRESENT:tx('Snapshot presence confirmed.','Potwierdzono obecność snapshotu.'),
-      ABSENT:tx('Snapshot absence confirmed. Operation cleanup still requires verification.','Potwierdzono brak snapshotu. Nadal trzeba zweryfikować sprzątanie po operacji.'),
-      NONE:tx('No snapshot is recorded. Archive publication or temporary files may still require verification.','Nie zapisano snapshotu. Publikacja archiwum lub pliki tymczasowe mogą nadal wymagać weryfikacji.'),
-      UNKNOWN:tx('Snapshot state could not be confirmed. New operations remain blocked.','Nie udało się potwierdzić stanu snapshotu. Nowe operacje pozostają zablokowane.')};
+      state.data?.snapshot_state==='NONE'?tx('No snapshot is recorded.','Nie zapisano migawki.'):
+      tx('Snapshot identity is not confirmed. Check the operation details.','Nie potwierdzono identyfikatora migawki. Sprawdź szczegóły operacji.');
+    const labels={PRESENT:tx('Snapshot presence confirmed.','Potwierdzono obecność migawki.'),
+      ABSENT:tx('Snapshot absence confirmed. Operation cleanup still requires verification.','Potwierdzono brak migawki. Nadal trzeba zweryfikować sprzątanie po operacji.'),
+      NONE:tx('No snapshot is recorded. Archive publication or temporary files may still require verification.','Nie zapisano migawki. Publikacja archiwum lub pliki tymczasowe mogą nadal wymagać weryfikacji.'),
+      UNKNOWN:tx('Snapshot state could not be confirmed. New operations remain blocked.','Nie udało się potwierdzić stanu migawki. Nowe operacje pozostają zablokowane.')};
     find('[data-recovery-status]').textContent=state.loading?tx('Checking recovery status…','Sprawdzanie stanu odzyskiwania…'):
       labels[state.error?'UNKNOWN':state.data?.snapshot_state]||labels.UNKNOWN;
     const record=state.data?.publication;
@@ -36,7 +36,7 @@ export function mountRecoveryView(root,client,{language='en'}={}){
          'To zapis operacji, a nie potwierdzenie obecności ani poprawności archiwum. Nadal wymagana jest pełna weryfikacja i potwierdzenie odzyskiwania. Automatyczne sprzątanie jest wyłączone.');
     const warning=find('[data-recovery-warning]');warning.hidden=!state.data?.loses_restore_recovery_point;
     warning.textContent=tx('Deleting a retained Restore snapshot removes that rollback recovery point.','Usunięcie migawki zachowanej po przywracaniu oznacza utratę tego punktu odzyskiwania.');
-    find('[data-recovery-limit]').textContent=tx('Snapshot removal is unavailable in this installation. Publication recovery is also unavailable here. This view does not change Plex, archives or snapshots.','Usuwanie snapshotów jest niedostępne w tej instalacji. Odzyskiwanie przerwanego zapisu również nie jest tu dostępne. Ten widok nie zmienia stanu Plex, archiwów ani snapshotów.');
+    find('[data-recovery-limit]').textContent=tx('Snapshot removal is unavailable in this installation. Publication recovery is also unavailable here. This view does not change Plex, archives or snapshots.','Usuwanie migawek jest niedostępne w tej instalacji. Odzyskiwanie przerwanego zapisu również nie jest tu dostępne. Ten widok nie zmienia stanu Plex, archiwów ani migawek.');
     find('[data-recovery-refresh]').textContent=tx('Refresh status','Odśwież stan');
     find('[data-recovery-refresh]').disabled=state.loading;
   });
