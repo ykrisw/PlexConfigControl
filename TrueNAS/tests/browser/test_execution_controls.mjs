@@ -2,21 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBackupController} from '../../plexconfigcontrol/static/backup-controller.mjs';
 import {RestoreController} from '../../plexconfigcontrol/static/restore-panel.mjs';
-import {mountStageProgress} from '../../plexconfigcontrol/static/operation-workspace.mjs';
+import {mountStageProgress,progressDescription} from '../../plexconfigcontrol/static/operation-workspace.mjs';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const id='a'.repeat(32),name='TrueNASPlexConfig_2026.11.03_04.15.35.tar.gz';
 const row=()=>({name,size:'42',device:'1',inode:'9223372036854775931',modified_ns:'1793664000000000123'});
 
 test('only measured progress from the current operation gets a percentage',()=>{
-  const bar={removeAttribute:()=>delete bar.value},label={};
-  const meter={querySelector:selector=>selector==='progress'?bar:label};
-  const show=mountStageProgress(meter,'RESTORE','pl');
+  const bar={removeAttribute:()=>delete bar.value};
+  const meter={querySelector:()=>bar};
+  const show=mountStageProgress(meter,'RESTORE');
   show(true,{operation:'BACKUP',active:true,stage_percent:70});
-  assert.equal(meter.hidden,false);assert.equal(bar.value,undefined);assert.equal(label.hidden,true);
+  assert.equal(meter.hidden,false);assert.equal(bar.value,undefined);
   show(true,{operation:'RESTORE',active:true,stage_percent:37.5});
-  assert.equal(bar.value,37.5);assert.equal(label.textContent,'37,5%');
+  assert.equal(bar.value,37.5);
   show(false,{operation:'RESTORE',active:false,stage_percent:100});
-  assert.equal(meter.hidden,true);assert.equal(bar.value,undefined);assert.equal(label.textContent,'');
+  assert.equal(meter.hidden,true);assert.equal(bar.value,undefined);
+});
+test('duration and measured values use the operation sample without displaying byte counts',()=>{
+  for(const [seconds,text] of [[8,'0:08'],[265,'4:25'],[300,'5:00'],[1112,'18:32'],[1275,'21:15'],[4092,'1:08:12']])
+    assert.equal(progressDescription('Weryfikacja archiwum',{elapsed_seconds:seconds,done:137},'pl'),'Weryfikacja archiwum · '+text);
+  assert.equal(progressDescription('Weryfikacja archiwum',{elapsed_seconds:300,stage_percent:65},'pl'),'Weryfikacja archiwum · 65% · 5:00');
+  assert.equal(progressDescription('Verify',{elapsed_seconds:300,stage_percent:100.1},'en'),'Verify · 5:00');
 });
 function backup(rows=[]){
   const source={rows,enabled:true,plex:'RUNNING'},states=[],posts=[];

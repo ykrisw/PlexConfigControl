@@ -1,6 +1,6 @@
 import {renderConnectionNotice} from './connection-notice.mjs';
 import {backupSubmission} from './archive-labels.mjs';
-import {mountOperationWorkspace,activeExecution,mountStageProgress} from './operation-workspace.mjs';
+import {mountOperationWorkspace,activeExecution,mountStageProgress,mountProgressText} from './operation-workspace.mjs';
 import {submissionText} from './submission-controller.mjs';
 import {backupResult} from './operation-outcome.mjs';
 import {mountRecoveryView} from './recovery-view.mjs';
@@ -23,7 +23,6 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
       <p data-backup-progress role="status" aria-live="polite" hidden></p>
       <div class="pcc-stage-progress" hidden>
         <progress max="100" aria-label="${tx('Current backup stage progress','Postęp bieżącego etapu kopii')}"></progress>
-        <span data-stage-percent aria-hidden="true" hidden></span>
       </div>
       <section data-recovery hidden></section>
       <div data-submission class="pcc-notice" role="status" aria-live="polite" hidden><p data-submission-text></p>
@@ -64,7 +63,8 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
   const lifecycle=new AbortController();let state,confirmation=[],backupConfirmation=null,disposed=false;
   const prefix=find('[data-backup-prefix]');
   const showWorkspace=mountOperationWorkspace(root,find('.pcc-archives'),lifecycle.signal);
-  const showProgress=mountStageProgress(find('.pcc-stage-progress'),'BACKUP',language);
+  const showProgress=mountStageProgress(find('.pcc-stage-progress'),'BACKUP');
+  const showProgressText=mountProgressText(find('[data-backup-progress]'),language,lifecycle.signal);
   const stages={
     PREPARING:tx('Preparing backup…','Przygotowywanie kopii…'),
     CREATING_SNAPSHOT:tx('Creating a temporary snapshot…','Tworzenie tymczasowej migawki…'),
@@ -107,9 +107,8 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
       active:active||recoveryVisible,snapshot,
       result:result.textContent||find('[data-submission-text]').textContent,
     });
-    const progress=find('[data-backup-progress]');
     const stage=snapshot?.progress;
-    progress.textContent=unavailable&&locked
+    const progressLabel=unavailable&&locked
       ? tx('Connection to PlexConfigControl was lost. Backup status is unconfirmed.','Utracono połączenie z PlexConfigControl. Stan kopii jest niepotwierdzony.')
       : locked&&!recoveryVisible
       ? !snapshot&&!value.submission.blocked
@@ -118,7 +117,7 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
           ? stages[stage.stage]||tx('Backup in progress…','Trwa tworzenie kopii zapasowej…')
           : find('[data-submission]').hidden?tx('Waiting for backup status…','Oczekiwanie na stan kopii…'):''
       : '';
-    progress.hidden=!progress.textContent;
+    showProgressText(progressLabel,locked&&!recoveryVisible&&!unavailable&&stage?.operation==='BACKUP'?stage:null);
     showProgress(locked&&!recoveryVisible&&!unavailable,stage);
     prefix.disabled=locked||backupDialog.open;
     const checking=value.manualCheck==='CHECKING',checkButton=find('[data-submission-check]');

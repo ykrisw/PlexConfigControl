@@ -172,7 +172,7 @@ def backup_case(browser, output, language, theme, width, *, check_only=False):
         expect(page.locator('[data-archives]')).to_be_hidden()
         bar=page.locator('.pcc-stage-progress progress')
         expect(bar).to_be_hidden()
-        expect(page.locator('[data-stage-percent]')).to_be_hidden()
+        assert page.locator('progress').get_attribute('value') is None
         if check_only:
             page.locator('[data-submission-check]').click()
             expect(page.locator('[data-submission-retry]')).to_be_hidden()
@@ -192,7 +192,7 @@ def backup_case(browser, output, language, theme, width, *, check_only=False):
         expect(page.locator('[data-submission]')).to_have_css(
             'border-top-color','rgb(255, 103, 21)' if theme=='light' else 'rgb(229, 179, 33)')
         expect(bar).to_have_attribute('value','37.5')
-        expect(page.locator('[data-stage-percent]')).to_have_text('37,5%' if language=='pl' else '37.5%')
+        expect(page.locator('[data-backup-progress]')).to_contain_text('37,5%' if language=='pl' else '37.5%')
         if check_only:
             fixture.offline = True
             expect(page.locator('[data-backup-progress]')).to_contain_text(
@@ -260,7 +260,7 @@ def restore_case(browser, output, language, theme, width):
         expect(notice).to_have_css('border-top-color',border)
         fixture.progress.update(stage='STAGING_ARCHIVE',stage_percent=62.5)
         expect(bar).to_have_attribute('value','62.5')
-        expect(page.locator('[data-stage-percent]')).to_have_text('62,5%' if language=='pl' else '62.5%')
+        expect(page.locator('[data-validation-progress]')).to_contain_text('62,5%' if language=='pl' else '62.5%')
         fixture.complete()
         expect(bar).to_be_hidden()
         result=page.locator('[data-operation-result]')

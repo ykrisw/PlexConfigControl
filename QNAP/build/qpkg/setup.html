@@ -1,0 +1,81 @@
+<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PlexConfigControl — Setup</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#eff2f6;color:#172032;font:16px system-ui,sans-serif}header{background:#202631;color:white;padding:25px 7%;font-size:27px;font-weight:750}header b{color:#edb400}main{max-width:620px;margin:40px auto;background:white;padding:30px;border-radius:15px;box-shadow:0 10px 35px #24304718}h1{font-size:24px;margin-top:0}.notice{padding:15px;border:2px solid #e3b200;border-radius:9px;line-height:1.5}label{display:block;margin-top:20px;font-weight:600}input,select,button{font:inherit;width:100%;padding:12px;border:1px solid #cbd1db;border-radius:7px;margin-top:6px}button{background:#e8b000;border:0;font-weight:700;margin-top:25px;cursor:pointer}#result{line-height:1.5;overflow-wrap:anywhere}small{color:#535e6f;line-height:1.5;display:block;margin-top:15px}@media(max-width:650px){main{margin:20px 12px;padding:22px}}</style>
+<header><b>Plex</b>ConfigControl</header>
+<main>
+  <h1 data-text="heading"></h1><p class="notice" data-text="notice"></p>
+  <form id="setup" novalidate>
+    <label><span data-text="language"></span><select id="language"><option value="pl" lang="pl">Polski</option><option value="en" lang="en">English</option></select></label>
+    <label><span data-text="password"></span><input id="password" type="password" autocomplete="new-password" required maxlength="4096"></label>
+    <label><span data-text="confirmation"></span><input id="confirmation" type="password" autocomplete="new-password" required maxlength="4096"></label>
+    <label><span data-text="port"></span><input id="port" type="number" min="1024" max="65535" value="8443" required></label>
+    <button data-text="save"></button>
+  </form>
+  <p id="result" role="status"></p><small data-text="details"></small>
+</main>
+<script>
+const text = {
+  pl: {
+    heading:'Pierwsza konfiguracja', language:'Język', password:'Hasło panelu', confirmation:'Powtórz hasło',
+    port:'Port HTTPS', save:'Zapisz i otwórz panel',
+    notice:'Po skonfigurowaniu panelu zaloguj się do QNAP i wybierz folder kopii zapasowych. Przywracanie wymaga ręcznego zatrzymania Plexa w App Center.',
+    details:'Konfiguracja Plexa pozostanie bez zmian. Ustawienia panelu są przechowywane w prywatnym katalogu aplikacji.',
+    open:'Otwórz aplikację przyciskiem w QNAP App Center.', empty:'Wpisz hasło panelu.', mismatch:'Hasła nie są identyczne.',
+    tooLong:'Hasło może zawierać maksymalnie 4096 znaków.', invalidPort:'Wpisz port od 1024 do 65535.',
+    failed:'Nie udało się zapisać ustawień. Sprawdź formularz i otwórz konfigurację z QNAP App Center.',
+    done:'Zapisano. Otwieranie panelu…',
+  },
+  en: {
+    heading:'First-run setup', language:'Language', password:'Panel password', confirmation:'Confirm password',
+    port:'HTTPS port', save:'Save and open panel',
+    notice:'After setting up the panel, sign in to QNAP and choose a backup folder. To restore, stop Plex manually in App Center.',
+    details:'Your Plex configuration stays intact. Panel settings are stored in the private application directory.',
+    open:'Open this app from QNAP App Center.', empty:'Enter a panel password.', mismatch:'Passwords do not match.',
+    tooLong:'The password can contain up to 4096 characters.', invalidPort:'Enter a port from 1024 to 65535.',
+    failed:'Could not save settings. Check the form and open setup from QNAP App Center.',
+    done:'Saved. Opening the panel…',
+  },
+};
+const token = new URLSearchParams(location.hash.slice(1)).get('setup') || '';
+const form = document.querySelector('#setup');
+const language = form.elements.language, password = form.elements.password, confirmation = form.elements.confirmation;
+const portField = form.elements.port, result = document.querySelector('#result'), button = form.querySelector('button');
+let message = token ? '' : 'open';
+function render() {
+  const strings = text[language.value];
+  document.documentElement.lang = language.value;
+  document.title = 'PlexConfigControl — ' + strings.heading;
+  for (const element of document.querySelectorAll('[data-text]')) element.textContent = strings[element.dataset.text];
+  result.textContent = strings[message] || '';
+}
+language.addEventListener('change', render);
+button.disabled = !token;
+render();
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!token || button.disabled) return;
+  const port = portField.valueAsNumber;
+  message = !password.value ? 'empty' : password.value.length > 4096 ? 'tooLong'
+    : password.value !== confirmation.value ? 'mismatch'
+    : !Number.isInteger(port) || port < 1024 || port > 65535 ? 'invalidPort' : '';
+  render();
+  if (message) return;
+  button.disabled = true;
+  try {
+    const response = await fetch('/setup', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({token,password:password.value,confirmation:confirmation.value,language:language.value,port})});
+    if (!response.ok) throw Error('setup rejected');
+    const data = await response.json();
+    password.value = confirmation.value = '';
+    history.replaceState(null,'',location.pathname);
+    message = 'done'; render();
+    const destination = new URL(location.href);
+    destination.port = String(data.port);
+    destination.hash = '';
+    setTimeout(() => location.assign(destination.href),3500);
+  } catch {
+    message = 'failed'; render();
+    button.disabled = false;
+  }
+});
+</script>
+</html>

@@ -245,9 +245,16 @@ class QnapBackupService:
             job=self.current
             outcome=(self.operation()['operation']['outcome']
                      if job and (job['state']=='CANCELLED' or job.get('restore',{}).get('rollback_result')) else None)
+            retained=bool(job and job.get('restore',{}).get('retained'))
+            recovery_stop=bool(job and job['kind']=='RESTORE' and job['state']=='RECOVERY_REQUIRED'
+                               and job.get('restore',{}).get('original_digest') and not job['restore'].get('accepted'))
+            plex='UNKNOWN'
+            if retained or recovery_stop:
+                try:plex=plex_process_state(self.discover())
+                except Exception:pass
             return {'authenticated':self.api is not None,'username':self.user.pw_name if self.user else None,
                     'location':location,'busy':self.busy or self.auth_busy,'recovery_required':bool(self.current and self.current['state']=='RECOVERY_REQUIRED'),
-                    'restore_review':bool(self.current and self.current.get('restore',{}).get('retained')),
+                    'restore_review':retained,'plex_state':plex,'recovery_requires_stop':recovery_stop,
                     'restore_preparation':bool(self.current and self.current['kind']=='RESTORE' and self.current['state'] in ('VALIDATING','WAITING_FOR_PLEX_STOP')),
                     'error':self.current.get('error') if self.current else None,
                     'last_result':outcome['code'] if outcome else None}
@@ -350,9 +357,10 @@ class QnapBackupService:
                                  outcome={'code':'ROLLBACK_COMPLETED' if result=='SUCCESS' else 'ROLLBACK_FAILED','archive':job['archive']})
             progress=None
             if job:
-                progress={'operation':job['kind'],'archive':job['archive'],'stage':job['stage'],'started':job['started'],'updated':float(job['updated_ns'])/1e9,
+                started=job.get('progress_started',job['started'])
+                progress={'operation':job['kind'],'archive':job['archive'],'stage':job['stage'],'started':started,'updated':float(job['updated_ns'])/1e9,
                           'finished':job.get('finished'),'done':job.get('done',0),'total':job.get('total'),
-                          'elapsed_seconds':max(0,(job.get('finished') or self.clock())-job['started']),
+                          'elapsed_seconds':max(0,(job.get('finished') or self.clock())-started),
                           'stage_percent':round(100*job.get('done',0)/job['total'],1) if job.get('total') else None,
                           'active':job['state'] in ('QUEUED','RUNNING','VALIDATING')}
             publication={'status':'NONE','pending':False,'archive':None,'temporary_file':None,'replaced_archive':None}

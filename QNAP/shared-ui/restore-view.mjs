@@ -1,5 +1,5 @@
-import {restoreProgressName,archiveProgress} from './archive-labels.mjs';
-import {mountOperationWorkspace,activeExecution,mountStageProgress} from './operation-workspace.mjs';
+import {restoreProgressName} from './archive-labels.mjs';
+import {mountOperationWorkspace,activeExecution,mountStageProgress,mountProgressText} from './operation-workspace.mjs';
 import {submissionText} from './submission-controller.mjs';
 import {restoreResult} from './operation-outcome.mjs';
 import {mountRecoveryView} from './recovery-view.mjs';
@@ -24,11 +24,10 @@ export function mountRestoreView(root, client, {language='en'}={}) {
     <section class="pcc-card pcc-operation-workspace" hidden>
       <div class="pcc-heading" data-restore-progress-heading><h2>${tx('Restore status','Stan przywracania')}</h2></div>
       <section data-recovery hidden></section>
-      <div data-operation-result class="pcc-notice" role="status" aria-live="polite" hidden><span data-restore-summary></span><span data-restore-plex hidden></span></div>
+      <div data-operation-result class="pcc-notice" role="status" aria-live="polite" hidden><span data-restore-summary></span><span data-restore-plex hidden></span><p data-restore-review-advice hidden></p></div>
       <div data-validation-progress hidden role="status" aria-live="polite"></div>
       <div class="pcc-stage-progress" hidden>
         <progress max="100" aria-label="${tx('Current restore stage progress','Postęp bieżącego etapu przywracania')}"></progress>
-        <span data-stage-percent aria-hidden="true" hidden></span>
       </div>
       <div data-validation-notice class="pcc-notice" hidden role="status" aria-live="polite"></div>
       <div data-submission class="pcc-notice" role="status" aria-live="polite" hidden><p data-submission-text></p>
@@ -59,7 +58,8 @@ export function mountRestoreView(root, client, {language='en'}={}) {
   const recovery=mountRecoveryView(find('[data-recovery]'),client,{language});
   const lifecycle = new AbortController();
   const showWorkspace=mountOperationWorkspace(root,find('.pcc-archive-card'),lifecycle.signal);
-  const showProgress=mountStageProgress(find('.pcc-stage-progress'),'RESTORE',language);
+  const showProgress=mountStageProgress(find('.pcc-stage-progress'),'RESTORE');
+  const showProgressText=mountProgressText(progress,language,lifecycle.signal);
   const dialog=find('[data-restore-dialog]'),confirmationInput=find('[data-confirm-restore]');
   let confirmed=null,disposeControls;
   find('[data-submission-check]').textContent=tx('Check Status','Sprawdź stan');
@@ -69,19 +69,34 @@ export function mountRestoreView(root, client, {language='en'}={}) {
   let selected = null, loading = false, archiveAvailable=false, statusTimer, statusLoading=false, currentState;
 
   function renderResultPlex(){
-    if(resultPlex.hidden)return;
+    if(resultPlex.hidden){find('[data-restore-review-advice]').hidden=true;return;}
+    const review=find('[data-restore-review-advice]');
+    const state=status.dataset.plexState;
+    const retained=currentState?.snapshot?.operation?.restore_review===true;
+    review.hidden=!retained;
+    review.textContent=!retained?'':state==='RUNNING'
+      ? tx('Check Plex and confirm on Dashboard. The previous configuration is retained until then.',
+           'Sprawdź działanie Plexa i potwierdź je na Pulpicie. Do tego czasu poprzednia konfiguracja pozostanie zachowana.')
+      : state==='STOPPED'
+      ? tx('Start Plex in QNAP App Center, check it and confirm on Dashboard. The previous configuration is retained until then.',
+           'Uruchom Plex w QNAP App Center, sprawdź jego działanie i potwierdź je na Pulpicie. Do tego czasu poprzednia konfiguracja pozostanie zachowana.')
+      : tx('Check the status of Plex in QNAP App Center. The previous configuration is still retained.',
+           'Sprawdź stan Plexa w QNAP App Center. Poprzednia konfiguracja pozostaje zachowana.');
     const labels={
       RUNNING:tx('Plex is running.','Plex działa.'),
-      STOPPED:tx('Plex is stopped. Start it manually in QNAP App Center.','Plex jest zatrzymany. Uruchom go ręcznie w QNAP App Center.'),
-      UNKNOWN:tx('Plex status is unknown.','Stan Plexa jest nieznany.'),
+      STOPPED:retained?'':tx('Plex is stopped. Start it in QNAP App Center.','Plex jest zatrzymany. Uruchom go w QNAP App Center.'),
+      UNKNOWN:retained?'':tx('Plex status is unknown.','Stan Plexa jest nieznany.'),
     };
-    const message=' '+(labels[status.dataset.plexState]||labels.UNKNOWN);
+    const label=labels[state]??labels.UNKNOWN;
+    const message=label?' '+label:'';
     if(resultPlex.textContent!==message)resultPlex.textContent=message;
   }
 
   const render = state => {
     currentState = state;recovery.observe(state.snapshot?.operation);
-    const resultText=state.submission?.blocked?'':restoreResult(state.snapshot?.operation,language);
+    let resultText=state.submission?.blocked?'':restoreResult(state.snapshot?.operation,language);
+    if(resultText&&state.snapshot?.operation?.operation?.outcome?.code==='RESTORE_COMPLETED')
+      resultText=tx('Configuration restored successfully.','Przywrócenie konfiguracji powiodło się.');
     if(summary.textContent!==resultText)summary.textContent=resultText;
     result.hidden=!resultText;
     resultPlex.hidden=!resultText||state.snapshot?.operation?.operation?.phase!=='SUCCESS';
@@ -115,11 +130,11 @@ export function mountRestoreView(root, client, {language='en'}={}) {
     const locked=showWorkspace({active,snapshot,result:resultText||view.notice||find('[data-submission-text]').textContent});
     const refreshDock=find('.pcc-archive-card').hidden?refreshProgress:refreshHome;
     if(refreshButton.parentElement!==refreshDock)refreshDock.append(refreshButton);
-    const progressText=view.progressText||
+    const progressLabel=view.progressLabel||
       (locked&&!view.notice&&find('[data-recovery]').hidden&&find('[data-submission]').hidden
         ? tx('Waiting for restore status…','Oczekiwanie na stan przywracania…'):'');
-    progress.textContent=archiveProgress(restoreProgressName(state),progressText);
-    progress.hidden=!progress.textContent;
+    const progressArchive=restoreProgressName(state);
+    showProgressText(progressLabel,view.progressLabel?snapshot?.progress:null,progressArchive?progressArchive+' — ':'');
     showProgress(locked&&!view.waiting&&find('[data-recovery]').hidden,snapshot?.progress);
   };
   disposeControls = bindRestoreControls(root, client, render);

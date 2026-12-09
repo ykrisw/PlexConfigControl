@@ -30,11 +30,11 @@ test('known validation failures translate their specific reason and unknown reas
   assert.equal(restoreError('Corrupt or unreadable archive','en'),'Corrupt or unreadable archive');
 });
 
-test('hashing progress displays actual bytes and elapsed time, never invented percentages',()=>{
+test('hashing progress displays elapsed time without showing bytes, never invented percentages',()=>{
   const source=state('VALIDATING');source.snapshot.operation.progress={stage:'HASHING_ARCHIVE',done:1048576,elapsed_seconds:12.9};
   const view=restorePresentation(source,'pl');
   assert.match(view.progressText,/Obliczanie sumy kontrolnej/);
-  assert.match(view.progressText,/12 s/);assert.doesNotMatch(view.progressText,/%/);
+  assert.match(view.progressText,/0:12/);assert.doesNotMatch(view.progressText,/%|bajtów/);
   assert.equal(view.selectionDisabled,true);assert.equal(view.cancelVisible,false);
 });
 
@@ -53,6 +53,6 @@ test('execution preparing before snapshot is active rather than a manual-stop wa
   source.snapshot.operation.progress={operation:'RESTORE',stage:'RESTORING',active:true,done:0,total:null,elapsed_seconds:17.8};
   const view=restorePresentation(source,'pl');
   assert.equal(view.waiting,false);assert.equal(view.active,true);assert.equal(view.cancelVisible,false);
-  assert.match(view.notice,/Trwa przywracanie konfiguracji/);assert.match(view.progressText,/Przywracanie konfiguracji · 17 s/);
+  assert.match(view.notice,/Trwa przywracanie konfiguracji/);assert.match(view.progressText,/Przywracanie konfiguracji · 0:17/);
   assert.doesNotMatch(view.progressText,/bytes|bajt|%/);
 });

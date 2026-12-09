@@ -2,7 +2,7 @@ name: PlexConfigControl 1.6.7 QuTShero
 run-name: PlexConfigControl 1.6.7 QuTShero
 on:
   push:
-    branches: [qualification/qnap-1.6.7]
+    branches: [qualification/qnap-1.6.7, qualification/1.6.7-final-polish]
   workflow_dispatch:
 defaults:
   run:
@@ -32,7 +32,7 @@ jobs:
           node-version: '22'
       - name: Prepare native QNAP frontend test tools
         run: |
-          python -m pip install 'playwright>=1.56,<2' CairoSVG==2.8.2
+          python -m pip install 'playwright>=1.56,<2' CairoSVG==2.8.2 Pillow
           python -m playwright install --with-deps '${{ matrix.browser }}'
           python build/prepare_release.py .qnap-notice/source
           PCC_QNAP_SOURCE="$PWD/.qnap-notice/source" python -m unittest discover -s tests -p test_runtime_fixes.py -v
@@ -42,9 +42,17 @@ jobs:
           PCC_STATIC: .qnap-notice/source/plexconfigcontrol/static
           PCC_TEST_BROWSER: ${{ matrix.browser }}
         run: |
+          PCC_PROGRESS_EVIDENCE=progress-evidence python ../TrueNAS/tests/progress_pixels_e2e.py
+          python tests/first_run_setup_e2e.py
           python tests/qnap_login_notice_e2e.py
           python tests/qnap_archives_e2e.py
           if [[ "$PCC_TEST_BROWSER" != msedge ]]; then PCC_PLATFORM=qnap python ../TrueNAS/tests/visual_refresh_preview_e2e.py; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qnap-progress-${{ matrix.browser }}
+          path: QNAP/progress-evidence/
+          retention-days: 30
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -138,3 +146,15 @@ jobs:
           path: release/*
           retention-days: 90
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        id: direct
+        with:
+          path: release/PlexConfigControl 1.6.7 QuTShero.qpkg
+          archive: false
+          retention-days: 90
+          if-no-files-found: error
+      - name: Verify the digest of the published package
+        env:
+          ARTIFACT_DIGEST: ${{ steps.direct.outputs.artifact-digest }}
+        working-directory: release
+        run: test "$ARTIFACT_DIGEST" = "$(cut -d ' ' -f1 SHA256SUMS_QNAP)"

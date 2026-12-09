@@ -59,7 +59,7 @@ with sync_playwright() as p:
             page.evaluate("""() => {const meter=document.querySelector('[data-panel=restore] .pcc-stage-progress');meter.hidden=false;meter.closest('.pcc-operation-workspace').hidden=false;}""")
             assert page.locator('[data-panel=restore] .pcc-stage-progress').evaluate("el=>getComputedStyle(el,'::after').animationDuration") == '3s'
             page.set_viewport_size({'width':390,'height':844})
-            assert page.locator('[data-panel=restore] .pcc-stage-progress').evaluate("el=>getComputedStyle(el,'::after').content") == 'none'
+            assert page.locator('[data-panel=restore] .pcc-stage-progress').evaluate("el=>getComputedStyle(el,'::after').animationDuration") == '3s'
             page.close()
     browser.close()
-print('Shared refresh both directions, EN/PL, dark/light, identical typography, 20% logo and desktop-only motion: PASS')
+print('Shared refresh both directions, EN/PL, dark/light, identical typography, 20% logo and progress animation across viewport sizes: PASS')

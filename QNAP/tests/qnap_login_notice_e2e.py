@@ -49,7 +49,7 @@ class Fixture(mobile.MobileFixture):
             route.fulfill(json=value)
         elif path == '/api/qnap/info':
             route.fulfill(json={'authenticated':self.signed_in,'location':None,'busy':False,
-                                'recovery_required':False,'restore_review':self.review})
+                                'recovery_required':False,'restore_review':self.review,'plex_state':self.plex})
         elif path == '/api/qnap/auth':
             if self.reject:
                 route.fulfill(status=409,json={'error':'Fixture NAS sign-in rejected'})
@@ -94,19 +94,27 @@ with sync_playwright() as p:
     trigger=page.locator('[data-restore-accept]')
     dialog=page.locator('.pcc-qnap-dialog')
     trigger.click()
-    expect(dialog.get_by_role('heading')).to_have_text('Confirm Restore review')
+    expect(dialog.get_by_role('heading')).to_have_text('Verify Plex and confirm')
     expect(dialog.locator('[type=submit]')).to_have_text('Confirm')
     expect(dialog.locator('[data-cancel]')).to_have_text('Cancel')
     dialog.locator('[data-cancel]').click()
     # The panel sets this synchronously on changing the application's language.
     # Reopen in the same task, without relying on a later status poll.
     trigger.evaluate("(el) => { document.documentElement.lang = 'pl'; el.click(); }")
-    expect(dialog.get_by_role('heading')).to_have_text('Potwierdź sprawdzenie przywróconej konfiguracji')
+    expect(dialog.get_by_role('heading')).to_have_text('Potwierdź poprawne działanie Plexa')
     expect(dialog.locator('[type=submit]')).to_have_text('Potwierdź')
     expect(dialog.locator('[data-cancel]')).to_have_text('Anuluj')
     assert dialog.evaluate("(element) => ['borderTopLeftRadius','borderBottomRightRadius'].every(key => getComputedStyle(element)[key] === '14px')")
     dialog.locator('[data-cancel]').click()
     page.locator('[data-restore-rollback]').click()
+    expect(dialog.locator('[data-rollback-status]')).to_contain_text('Zatrzymaj Plex')
+    expect(dialog.locator('[type=submit]')).to_be_disabled()
+    fixture.plex='UNKNOWN'
+    expect(dialog.locator('[data-rollback-status]')).to_contain_text('Nie można potwierdzić')
+    expect(dialog.locator('[type=submit]')).to_be_disabled()
+    fixture.plex='STOPPED'
+    expect(dialog.locator('[data-rollback-status]')).to_contain_text('Plex jest zatrzymany.')
+    expect(dialog.locator('[type=submit]')).to_be_enabled()
     expect(dialog.locator('[type=submit]')).to_have_text('Potwierdź')
     expect(dialog.locator('[data-cancel]')).to_have_text('Anuluj')
     page.close()
