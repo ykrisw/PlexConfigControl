@@ -4,7 +4,7 @@
 <main>
   <h1 data-text="heading"></h1><p class="notice" data-text="notice"></p>
   <form id="setup" novalidate>
-    <label><span data-text="language"></span><select id="language"><option value="pl" lang="pl">Polski</option><option value="en" lang="en">English</option></select></label>
+    <label><span data-text="language"></span><select id="language"><option value="pl" data-text="polish"></option><option value="en" data-text="english"></option></select></label>
     <label><span data-text="password"></span><input id="password" type="password" autocomplete="new-password" required maxlength="4096"></label>
     <label><span data-text="confirmation"></span><input id="confirmation" type="password" autocomplete="new-password" required maxlength="4096"></label>
     <label><span data-text="port"></span><input id="port" type="number" min="1024" max="65535" value="8443" required></label>
@@ -15,7 +15,7 @@
 <script>
 const text = {
   pl: {
-    heading:'Pierwsza konfiguracja', language:'Język', password:'Hasło panelu', confirmation:'Powtórz hasło',
+    heading:'Pierwsza konfiguracja', language:'Język', polish:'Polski', english:'Angielski', password:'Hasło panelu', confirmation:'Powtórz hasło',
     port:'Port HTTPS', save:'Zapisz i otwórz panel',
     notice:'Po skonfigurowaniu panelu zaloguj się do QNAP i wybierz folder kopii zapasowych. Przywracanie wymaga ręcznego zatrzymania Plexa w App Center.',
     details:'Konfiguracja Plexa pozostanie bez zmian. Ustawienia panelu są przechowywane w prywatnym katalogu aplikacji.',
@@ -25,7 +25,7 @@ const text = {
     done:'Zapisano. Otwieranie panelu…',
   },
   en: {
-    heading:'First-run setup', language:'Language', password:'Panel password', confirmation:'Confirm password',
+    heading:'First-run setup', language:'Language', polish:'Polish', english:'English', password:'Panel password', confirmation:'Confirm password',
     port:'HTTPS port', save:'Save and open panel',
     notice:'After setting up the panel, sign in to QNAP and choose a backup folder. To restore, stop Plex manually in App Center.',
     details:'Your Plex configuration stays intact. Panel settings are stored in the private application directory.',
