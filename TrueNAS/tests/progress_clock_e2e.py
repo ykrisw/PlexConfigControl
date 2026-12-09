@@ -8,7 +8,7 @@ from playwright.async_api import async_playwright
 
 STATIC = Path(os.environ.get('PCC_STATIC','plexconfigcontrol/static')).resolve()
 ORIGIN = 'https://pcc-progress.invalid'
-HTML = """<!doctype html><p id="timer"></p><script type="module">
+HTML = r"""<!doctype html><p id="timer"></p><script type="module">
 import {mountProgressText,trackOperationResponse} from '/operation-workspace.mjs';
 const element=document.querySelector('#timer');
 window.record=[];

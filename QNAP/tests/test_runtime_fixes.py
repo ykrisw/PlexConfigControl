@@ -24,7 +24,7 @@ class Service:
     def __init__(self,root):
         self.owner=root/'owner';self.owner.mkdir()
         self.location=self.owner/'location.json';self.mutex=threading.RLock();self.busy=False;self.api=object()
-        self.stopping=threading.Event()
+        self.stopping=threading.Event();self.clock=lambda:100
         self.folder=root/'archives';self.folder.mkdir();(self.folder/'Logs').mkdir()
         i=(self.folder/'Logs').stat();self.binding={'logs_identity':[i.st_dev,i.st_ino],'uid':os.getuid(),'gid':os.getgid()}
     def _binding(self):return self.binding,self.folder
