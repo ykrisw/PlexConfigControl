@@ -9,9 +9,25 @@ import subprocess
 import sys
 import zipfile
 
-PRODUCT = "PlexConfigControl 1.6.6 QuTShero"
+PRODUCT = "PlexConfigControl 1.6.7 QuTShero"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_SHA256 = "6d71dd5161101fcc8dba84c9ec6181ffa50ac2ff9e66678c18653d48a233b0e9"
+PANEL_WORDING = {
+    'Ostatni Backup zakończył się sukcesem': 'Utworzenie kopii zapasowej powiodło się',
+    'Restore jest w toku': 'Trwa przywracanie konfiguracji',
+    'Restore zweryfikowane': 'Przywrócona konfiguracja została zweryfikowana',
+    'Ostatnie przywracanie zakończyło się sukcesem': 'Przywrócenie konfiguracji powiodło się',
+    'QNAP zalogowany': 'Zalogowano do QNAP',
+    'Zaloguj do QNAP': 'Zaloguj się do QNAP',
+    'Zaloguj się na Qnap przed utworzeniem kopii zapasowej': 'Zaloguj się do QNAP przed utworzeniem kopii zapasowej.',
+    'Wróć do poprzedniej konfiguracji': 'Wróć do poprzedniej konfiguracji Plex',
+    'Restore previous configuration': 'Return to the previous Plex configuration',
+    'Return to previous configuration': 'Return to the previous Plex configuration',
+    'Potwierdź sprawdzenie i usuń poprzednią kopię': 'Potwierdź poprawne działanie i usuń poprzednią konfigurację Plex',
+    'Confirm review and remove retained copy': 'Confirm Plex works and remove its previous configuration',
+    'Po przerwanym Restore': 'Po przerwanym przywracaniu konfiguracji',
+    'Dla Backup sprawdzi': 'W przypadku tworzenia kopii sprawdzi',
+}
 FRONTEND = ("panel-app.mjs", "panel-app.css", "panel-layout.css",
             "backup-view.mjs", "restore-view.mjs", "backup-controller.mjs",
             "archive-refresh.mjs", "archive-labels.mjs", "pcc-logo.svg", "restore-panel.mjs", "recovery-view.mjs")
@@ -74,9 +90,10 @@ def patch_operation_ui(static):
     replace('history-controller.mjs', "entries.filter(x => x.kind === 'RESTORE').length", "entries.filter(row => matchesFilter(row, 'RESTORE')).length")
     replace('history-controller.mjs', "        failed: entries.filter", "        cancelled: entries.filter(x => x.status === 'CANCELLED').length,\n        failed: entries.filter")
     replace('history-view.mjs', '<span data-total-label></span><b data-total>0</b>',
-            '<span data-cancelled-label></span><b data-cancelled>0</b>')
-    replace('history-view.mjs', "'[data-total-label]':tx('Total','Wszystkie')", "'[data-cancelled-label]':tx('Cancelled','Anulowane')")
-    replace('history-view.mjs', "find('[data-total]').textContent = value.counts.all", "find('[data-cancelled]').textContent = value.counts.cancelled")
+            '<span data-total-label></span><b data-total>0</b></section>'
+            '<section class="pcc-card"><span data-cancelled-label></span><b data-cancelled>0</b>')
+    replace('history-view.mjs', "'[data-total-label]':tx('Total','Wszystkie')", "'[data-total-label]':tx('Total','Wszystkie'),'[data-cancelled-label]':tx('Cancelled','Anulowane')")
+    replace('history-view.mjs', "find('[data-total]').textContent = value.counts.all", "find('[data-total]').textContent = value.counts.all; find('[data-cancelled]').textContent = value.counts.cancelled")
     replace('history-view.mjs', "    RESTORE:tx(", "    ROLLBACK:tx('Restore previous configuration','Powrót do poprzedniej konfiguracji'),\n    RESTORE:tx(")
     replace('history-view.mjs', "FAILED:tx('FAILED','BŁĄD')", "CANCELLED:tx('CANCELLED','ANULOWANO'),FAILED:tx('ERROR','BŁĄD')")
     replace('panel-client.mjs', "      const response = await this.fetcher(path, {", """      let response;
@@ -196,21 +213,15 @@ def prepare(destination):
                        .replace('tar_runner=run_tar,', 'tar_runner=run_tar, cancel=cancel,'))
     css = (static / "qnap-tools.css").read_text()
     assert "row-gap:34px" in css and "row-gap:12px" in css
-    (static / "qnap-tools.css").write_text(css + """
+    (static / "qnap-tools.css").write_text(css.replace('--q-line:light-dark(#a5adb6', '--q-line:light-dark(#69727c') + """
 html, body { margin: 0; min-height: 100%; }
+.pcc-shell .pcc-brand-version { font-size: 40%; font-weight: 400; }
 .pcc-shell :is(button, input[type=password], input[type=text]),
 .pcc-qnap-dialog :is(button, input) {
   -webkit-appearance: none;
   appearance: none;
 }
 """)
-    import re
-    for name in ('panel-app.css', 'panel-layout.css', 'approved-appearance.css',
-                 'qnap-tools.css', 'restore-view.css'):
-        path = static / name
-        # Leave intentional circles expressed in percentages alone.
-        path.write_text(re.sub(r'border-radius:\s*(?:[1-9]\d*(?:\.\d+)?px|0)(?:\s+(?:[1-9]\d*(?:\.\d+)?px|0))*\s*(?=[;}])',
-                               'border-radius:0', path.read_text()))
     login = (static / "panel-app.mjs").read_text()
     assert "const existing=root.querySelector('.pcc-login')" in login
     assert "input.readOnly=true" in login
@@ -226,18 +237,26 @@ html, body { margin: 0; min-height: 100%; }
                               PRODUCT+' runs in QNAP App Center and stores its settings in the package directory.')
             text=text.replace('PlexConfigControl jest przeznaczony do instalacji jako aplikacja TrueNAS SCALE. Ustawienia programu są przechowywane w iXVolume.',
                               PRODUCT+' działa w QNAP App Center i przechowuje ustawienia w katalogu pakietu.')
+        elif name=='panel-shell.mjs':
+            text=text.replace('</svg>PlexConfigControl</div>',
+                '</svg><span>PlexConfigControl QuTS hero <small class="pcc-brand-version">v1.6.7</small></span></div>')
         else:
             text=text.replace('PlexConfigControl',PRODUCT)
         path.write_text(text)
     setup=control/'setup.html'
     setup.write_text(setup.read_text().replace('PlexConfigControl',PRODUCT))
+    for file in static.glob("*.mjs"):
+        text = file.read_text()
+        for old, new in PANEL_WORDING.items():
+            text = text.replace(old, new)
+        file.write_text(text)
     for file in destination.rglob("*.py"):
         compile(file.read_text(), str(file), "exec")
     for file in static.glob("*.mjs"):
         subprocess.run(["node", "--check", str(file)], check=True)
     versions = {
-        destination / "plexconfigcontrol/__init__.py": "1.6.6",
-        static / "settings-view.mjs": "1.6.6",
+        destination / "plexconfigcontrol/__init__.py": "1.6.7",
+        static / "settings-view.mjs": "1.6.7",
     }
     for file, version in versions.items():
         text = file.read_text()

@@ -47,6 +47,10 @@ def verify_history_styles(browser):
             page.get_by_role('tab',name='History' if language=='en' else 'Historia',exact=True).click()
             badges=page.locator('.pcc-event-status')
             expect(badges).to_have_count(len(HistoryFixture.statuses))
+            expect(page.locator('[data-total]')).to_have_text('6')
+            expect(page.locator('[data-cancelled]')).to_have_text('1')
+            expect(page.locator('[data-success]')).to_have_text('1')
+            expect(page.locator('[data-failed]')).to_have_text('1')
             expect(badges.locator('xpath=../..').first).to_be_visible()
             expect(page.locator('[data-status=CANCELLED]')).to_have_text('CANCELLED' if language=='en' else 'ANULOWANO')
             styles=badges.evaluate_all("""badges => {
@@ -62,7 +66,7 @@ def verify_history_styles(browser):
             assert styles['FAILED']['text']=='#f70607'
             ref=styles['CANCELLED']
             assert ref['text']==('#ffdc76' if scheme=='dark' else '#705000'), styles
-            assert 'inset' in ref['border'] and ref['metrics'][0]=='0px', styles
+            assert 'inset' in ref['border'] and ref['metrics'][0]=='20px', styles
             assert all(style['metrics']==ref['metrics'] for style in styles.values()), styles
             assert all(styles[status]==ref for status in ('INFO','WARNING','OTHER')), styles
             lo,hi=sorted((luminance(ref['text']),luminance(ref['bg'])))
@@ -71,7 +75,8 @@ def verify_history_styles(browser):
 
 
 with sync_playwright() as p:
-    browser=getattr(p,os.environ.get('PCC_TEST_BROWSER','chromium')).launch()
+    engine=os.environ.get('PCC_TEST_BROWSER','chromium')
+    browser=p.chromium.launch(channel='msedge') if engine=='msedge' else getattr(p,engine).launch()
     for language in ('en','pl'):
         for theme in ('light','dark'):
             fixture=Fixture(language,theme)

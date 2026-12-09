@@ -511,8 +511,11 @@ class QnapRestore:
 
     def cancel(self):
         with self.s.mutex:
-            if self.s.busy or self.s.auth_busy or self.job['state'] not in ('WAITING_FOR_PLEX_STOP','FAILED') or self.job.get('admitted'):raise QnapRestoreError('Only unused Restore preparation can be cancelled')
-            self.cleanup();self.job.update(state='FAILED',stage='FAILED',error=None,cancelled=True);self.s._save()
+            if self.s.busy or self.s.auth_busy or self.job['state'] not in ('WAITING_FOR_PLEX_STOP','FAILED') or self.job.get('admitted') or self.job.get('cancelled'):raise QnapRestoreError('Only unused Restore preparation can be cancelled')
+            self.cleanup()
+            self.job.update(state='FAILED',stage='FAILED',error=None,cancelled=True,finished=self.s.clock())
+            self.s._save()
+            self.s.history.add('RESTORE','CANCELLED','Restore preparation was cancelled.',self.job['archive'])
             return {'cancelled':True}
 
     def cleanup(self):

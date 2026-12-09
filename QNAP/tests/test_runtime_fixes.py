@@ -45,6 +45,23 @@ class Events(unittest.TestCase):
             with self.assertRaises(ValueError):panel_event(Service(Path(folder)),{'password':'secret'})
 
 class Restore(unittest.TestCase):
+    def test_cancel_preparation_records_single_cancelled_restore(self):
+        with tempfile.TemporaryDirectory() as folder:
+            service=Service(Path(folder))
+            service.auth_busy=False
+            service.clock=lambda:42
+            service.history=Mock()
+            service._save=Mock()
+            service.current={'state':'WAITING_FOR_PLEX_STOP','archive':'PlexConfig_test.tar.gz'}
+            restore_job=restore.QnapRestore(service)
+            restore_job.cleanup=Mock()
+            self.assertEqual(restore_job.cancel(),{'cancelled':True})
+            restore_job.cleanup.assert_called_once()
+            service.history.add.assert_called_once_with(
+                'RESTORE','CANCELLED','Restore preparation was cancelled.','PlexConfig_test.tar.gz')
+            with self.assertRaises(restore.QnapRestoreError):
+                restore_job.cancel()
+
     def run_restore(self,fail_mount=False,fail_verify=False,shared_parent=False):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);s=Service(root)
