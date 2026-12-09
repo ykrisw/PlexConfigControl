@@ -82,11 +82,18 @@ jobs:
       - run: python -m pip install '.[server,apple-tests]'
       - run: sudo safaridriver --enable
       - run: python tests/apple_e2e.py
-      - name: Measure both native Safari progress bars
+      - name: Prepare the QNAP styles that ship in the installer
         run: |
+          if ! brew list --versions cairo; then brew install cairo; fi
+          export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix cairo)/lib:$(brew --prefix)/lib"
           python -m pip install CairoSVG==2.8.2
-          python ../QNAP/build/prepare_release.py .safari-qnap-source
-          python tests/safari_progress_e2e.py
+          if ! python ../QNAP/build/prepare_release.py .safari-qnap-source > qnap-safari-preparation.log 2>&1; then
+            cat qnap-safari-preparation.log
+            echo "::error title=Preparing Safari QNAP inputs::$(tail -n 1 qnap-safari-preparation.log)"
+            exit 1
+          fi
+      - name: Measure both native Safari progress bars
+        run: python tests/safari_progress_e2e.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
