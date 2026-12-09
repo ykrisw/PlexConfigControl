@@ -1,4 +1,4 @@
-name: PlexConfigControl 1.6.7 TrueNAS Scale Preview 5
+name: PlexConfigControl 1.6.7 TrueNAS Scale Preview 6
 on:
   push:
     branches: [qualification/1.6.7-final-polish]
@@ -183,7 +183,7 @@ jobs:
         run: python deploy/desktop/package.py artifacts/${{ matrix.platform }}.tar.gz release ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4
         with:
-          name: truenas-167-preview5-input-${{ matrix.platform }}
+          name: truenas-167-preview6-input-${{ matrix.platform }}
           path: TrueNAS/release/*
           compression-level: 0
           retention-days: 7
@@ -208,14 +208,14 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: truenas-167-preview5-input-${{ matrix.platform }}
+          name: truenas-167-preview6-input-${{ matrix.platform }}
           path: TrueNAS/download
       - name: Launch the independent installer from its downloaded ZIP
-        run: python tests/desktop_distribution_e2e.py download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW5.zip
+        run: python tests/desktop_distribution_e2e.py download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW6.zip
       - uses: actions/upload-artifact@v7
         id: installer
         with:
-          path: TrueNAS/download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW5.zip
+          path: TrueNAS/download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW6.zip
           archive: false
           retention-days: 30
           if-no-files-found: error
