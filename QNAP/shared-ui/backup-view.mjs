@@ -103,14 +103,14 @@ export function mountBackupView(root,client,{language='en',timezone='Europe/Lond
       result:result.textContent||find('[data-submission-text]').textContent,
     });
     const stage=snapshot?.progress;
-    progress.textContent=locked&&!recoveryVisible
+    const progressLabel=locked&&!recoveryVisible
       ? !snapshot&&!value.submission.blocked
         ? tx('Waiting to confirm the operation status…','Oczekiwanie na potwierdzenie stanu operacji…')
         : stage?.operation==='BACKUP'&&stage.active===true
           ? stages[stage.stage]||tx('Backup in progress…','Trwa tworzenie kopii zapasowej…')
           : find('[data-submission]').hidden?tx('Waiting for backup status…','Oczekiwanie na stan kopii…'):''
       : '';
-    showProgressText(progressLabel,locked&&!recoveryVisible&&!unavailable&&stage?.operation==='BACKUP'?stage:null);
+    showProgressText(progressLabel,locked&&!recoveryVisible&&stage?.operation==='BACKUP'?stage:null);
     showProgress(locked&&!recoveryVisible,stage);
     prefix.disabled=locked||backupDialog.open;
     const checking=value.manualCheck==='CHECKING',checkButton=find('[data-submission-check]');
