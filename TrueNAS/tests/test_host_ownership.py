@@ -158,6 +158,7 @@ class OwnershipTests(unittest.TestCase):
                 patch.object(self.client, 'call', side_effect=identity_call):
             remove_owned_app(api, self.client, self.journal)
         self.assertEqual(events, ['stop', 'api_key.delete', 'app.delete', 'pool.dataset.delete'])
+        api._call.assert_any_call('app.delete', ('plexconfigcontrol', {'remove_ix_volumes': False, 'remove_images': False}), job=True)
         api._call.assert_any_call('pool.dataset.delete', (dataset, {'recursive': False, 'force': False}))
         self.assertFalse(self.journal.directory.exists())
 

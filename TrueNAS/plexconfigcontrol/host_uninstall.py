@@ -227,8 +227,9 @@ def remove_owned_app(api, client, journal):
             docker_project(compose, journal.instance)
             if app_datasets(api, journal.dataset) != datasets:
                 raise InstallError('PCC dataset inventory changed before removal')
-            api._call('app.delete', (APP, {'remove_ix_volumes': False, 'force_remove_ix_volumes': False,
-                                          'remove_images': False}), job=True)
+            # TrueNAS 27 removed force_remove_ix_volumes. TrueNAS 25.10
+            # defaults it to false, so both releases accept this payload.
+            api._call('app.delete', (APP, {'remove_ix_volumes': False, 'remove_images': False}), job=True)
         if app_status(api):
             raise InstallError('TrueNAS did not confirm the app removal')
         _, networks, volumes = docker_project(residual_project, journal.instance)
