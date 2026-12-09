@@ -56,3 +56,16 @@ test('execution preparing before snapshot is active rather than a manual-stop wa
   assert.match(view.notice,/Po przywróceniu uruchom Plex ręcznie/);assert.match(view.progressText,/Przywracanie konfiguracji · 0:17/);
   assert.doesNotMatch(view.progressText,/bytes|bajt|%/);
 });
+
+
+test('active QNAP review does not show the manual restart instruction or an old result',()=>{
+  for (const [stage,message] of [['CONFIRMING_RESTORE','Removing the previous configuration'],
+                                 ['ROLLING_BACK','Recovering previous configuration']]) {
+    const snapshot={operation:{operation:{kind:'RESTORE',phase:'RUNNING',outcome:{
+      code:'RESTORE_IN_PROGRESS',archive:'PlexConfig_2026.11.28_21.43.02.tar.gz'}},
+      progress:{operation:'RESTORE',stage,active:true,elapsed_seconds:10}}};
+    const view=restorePresentation({snapshot},'en');
+    assert.equal(view.notice,'');
+    assert.equal(view.progressLabel,message);
+  }
+});

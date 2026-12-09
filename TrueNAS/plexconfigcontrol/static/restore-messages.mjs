@@ -41,7 +41,7 @@ export function restorePresentation(state,language='en'){
   const details=restore?operation.validation_details:null;
   let notice=restoreError(state.error,language);
   if(!notice&&['FAILED','INTERRUPTED'].includes(details?.status))notice=restoreError(details.reason,language);
-  if(!notice&&executing&&state.snapshot?.operation?.progress?.stage!=='ROLLING_BACK')notice=tx('Start Plex manually after Restore.','Po przywróceniu uruchom Plex ręcznie.');
+  if(!notice&&executing&&!['ROLLING_BACK','CONFIRMING_RESTORE'].includes(state.snapshot?.operation?.progress?.stage))notice=tx('Start Plex manually after Restore.','Po przywróceniu uruchom Plex ręcznie.');
   if(!notice&&(unresolved||phase==='RECOVERY_REQUIRED'))notice=tx('Recovery or cleanup must be completed before continuing.','Przed kontynuowaniem trzeba zakończyć odzyskiwanie lub sprzątanie.');
   const readiness=state.snapshot?.readiness;
   if(!notice&&waiting){
