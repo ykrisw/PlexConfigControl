@@ -53,6 +53,12 @@ jobs:
           PCC_TEST_BROWSER: ${{ matrix.browser }}
         run: |
           python tests/progress_pixels_e2e.py
+          if [[ "$PCC_TEST_BROWSER" == chromium ]]; then
+            python -m playwright install --with-deps firefox
+            PCC_CROSS_FIREFOX=1 python tests/progress_clock_e2e.py
+          else
+            python tests/progress_clock_e2e.py
+          fi
           python tests/execution_ui_e2e.py
           if [[ "$PCC_TEST_BROWSER" != msedge ]]; then
             python tests/mobile_archives_e2e.py
