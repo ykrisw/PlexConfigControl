@@ -87,6 +87,10 @@ with sync_playwright() as p:
     page=browser.new_page()
     page.route('**/*',fixture.route)
     page.goto(execution.ORIGIN)
+    expect(page.locator('.pcc-brand')).to_contain_text('PlexConfigControl QuTS hero v1.6.7')
+    assert page.locator('.pcc-shell').evaluate("(e) => getComputedStyle(e).borderRadius") == '0px'
+    assert page.locator('.pcc-brand-version').evaluate(
+        "(e) => getComputedStyle(e).fontWeight === '400' && Math.abs(parseFloat(getComputedStyle(e).fontSize)/parseFloat(getComputedStyle(e.parentElement).fontSize)-0.4)<0.001")
     trigger=page.locator('[data-restore-accept]')
     dialog=page.locator('.pcc-qnap-dialog')
     trigger.click()
@@ -100,7 +104,7 @@ with sync_playwright() as p:
     expect(dialog.get_by_role('heading')).to_have_text('Potwierdź sprawdzenie przywróconej konfiguracji')
     expect(dialog.locator('[type=submit]')).to_have_text('Potwierdź')
     expect(dialog.locator('[data-cancel]')).to_have_text('Anuluj')
-    assert dialog.evaluate("(element) => ['borderTopLeftRadius','borderBottomRightRadius'].every(key => getComputedStyle(element)[key] === '0px')")
+    assert dialog.evaluate("(element) => ['borderTopLeftRadius','borderBottomRightRadius'].every(key => getComputedStyle(element)[key] === '14px')")
     dialog.locator('[data-cancel]').click()
     page.locator('[data-restore-rollback]').click()
     expect(dialog.locator('[type=submit]')).to_have_text('Potwierdź')
