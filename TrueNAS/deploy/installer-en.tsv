@@ -202,3 +202,7 @@ Importowanie zweryfikowanych obrazów PlexConfigControl.	Importing verified Plex
 Wymagania aktualizacji spełnione. Obrazy zostaną zweryfikowane podczas importu.	Update requirements passed. The images will be verified during import.
 Obraz Plexa zmienił się podczas instalacji. Uruchom kreator ponownie.	The Plex image changed during setup. Run the installer again.
 Hasło musi mieć od 1 do 4096 znaków.	The password must be 1 to 4096 characters long.
+TrueNAS nadal widzi aplikację PCC. Sprawdź Apps i ponów deinstalację.	TrueNAS still lists PCC. Check Apps and retry uninstall.
+Pozostała konfiguracja aplikacji PCC. Wymagana jest kontrola administratora.	PCC app configuration remains. Administrator review required.
+Nie usunięto datasetu PCC. Sprawdź migawki i użycie datasetu.	Could not remove the PCC dataset. Check snapshots and dataset usage.
+W katalogu montowania PCC pozostały dane. Wymagana jest kontrola administratora.	Data remains in the PCC mount directory. Administrator review required.

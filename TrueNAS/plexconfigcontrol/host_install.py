@@ -59,6 +59,9 @@ class LocalMiddleware:
             version = result.stdout.strip()
             if method == 'system.version' and version.startswith('TrueNAS-'):
                 return version
+            # Some midclt versions print app.delete's boolean as Python text.
+            if method == 'app.delete' and version in ('True', 'False'):
+                return version == 'True'
             return json.loads(result.stdout)
         except (OSError, subprocess.SubprocessError, ValueError):
             raise InstallError(f'TrueNAS did not confirm {method}') from None

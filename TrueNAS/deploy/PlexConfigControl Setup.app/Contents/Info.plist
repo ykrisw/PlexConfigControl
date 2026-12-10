@@ -6,7 +6,7 @@
   <key>CFBundleName</key><string>PlexConfigControl Setup</string>
   <key>CFBundleExecutable</key><string>setup</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleGetInfoString</key><string>PlexConfigControl 1.6.7 TrueNAS Scale Preview 6</string>
+  <key>CFBundleGetInfoString</key><string>PlexConfigControl 1.6.7 TrueNAS Scale Preview 7</string>
   <key>CFBundleVersion</key><string>1.6.7</string>
   <key>CFBundleShortVersionString</key><string>1.6.7</string>
 </dict>
