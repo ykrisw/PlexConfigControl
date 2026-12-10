@@ -1,206 +1,14 @@
-name: PlexConfigControl 1.6.7 TrueNAS Scale Preview 7
+name: TrueNAS Preview 7 ZIP distribution
 on:
-  push:
-    branches: [qualification/1.6.7-final-polish, qualification/truenas-1.6.7-preview7]
   workflow_dispatch:
 defaults:
   run:
     working-directory: TrueNAS
 permissions:
   contents: read
+  actions: read
 jobs:
-  images:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Validate privileged journal and deletion in the runner fixture
-        run: sudo env PYTHONPATH=. python3 -m unittest discover -s tests -p test_host_ownership.py -v
-      - name: Build a paired x86-64 payload from this commit
-        run: python -m plexconfigcontrol.image_bundle build images "$GITHUB_SHA"
-      - name: Verify offline import without affecting an unrelated Docker project
-        run: PYTHONPATH=. python tests/shared_docker_import.py images
-      - uses: actions/upload-artifact@v4
-        with:
-          name: preview-image-input
-          path: TrueNAS/images/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 7
-  backup-layout:
-    if: github.ref_name != 'qualification/truenas-1.6.7-preview7' && (github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'rename-only:') && !startsWith(github.event.head_commit.message, 'publish-only:') && !startsWith(github.event.head_commit.message, 'qnap-only:')))
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox, webkit, msedge]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install browser verification tools
-        run: |
-          python -m pip install 'playwright>=1.56,<2' Pillow
-          python -m playwright install --with-deps '${{ matrix.browser }}'
-      - name: Verify Backup and Restore on desktop and mobile layouts
-        env:
-          PCC_TEST_BROWSER: ${{ matrix.browser }}
-        run: |
-          python tests/progress_pixels_e2e.py
-          if [[ "$PCC_TEST_BROWSER" == chromium ]]; then
-            python -m playwright install --with-deps firefox
-            PCC_CROSS_FIREFOX=1 python tests/progress_clock_e2e.py
-          else
-            python tests/progress_clock_e2e.py
-          fi
-          python tests/execution_ui_e2e.py
-          if [[ "$PCC_TEST_BROWSER" != msedge ]]; then
-            python tests/mobile_archives_e2e.py
-            python tests/mobile_login_landscape_e2e.py
-            python tests/visual_refresh_preview_e2e.py
-            python tests/tls_recovery_e2e.py
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: backup-layout-${{ matrix.browser }}
-          path: TrueNAS/dist/browser-screenshots/
-          retention-days: 7
-  safari:
-    if: github.ref_name != 'qualification/truenas-1.6.7-preview7'
-    runs-on: macos-26
-    timeout-minutes: 15
-    env:
-      PCC_APPLE_TARGET: safari-macos
-      PCC_APPLE_CI_ONLY: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install '.[server,apple-tests]'
-      - run: sudo safaridriver --enable
-      - run: python tests/apple_e2e.py
-      - name: Prepare the QNAP styles that ship in the installer
-        run: |
-          if ! brew list --versions cairo; then brew install cairo; fi
-          export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix cairo)/lib:$(brew --prefix)/lib"
-          python -m pip install CairoSVG==2.8.2
-          if ! python ../QNAP/build/prepare_release.py .safari-qnap-source > qnap-safari-preparation.log 2>&1; then
-            cat qnap-safari-preparation.log
-            echo "::error title=Preparing Safari QNAP inputs::$(tail -n 1 qnap-safari-preparation.log)"
-            exit 1
-          fi
-      - name: Measure both native Safari progress bars
-        run: python tests/safari_progress_e2e.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: backup-layout-native-safari
-          path: TrueNAS/dist/browser-screenshots/
-          retention-days: 30
-  build:
-    needs: images
-    if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'rename-only:') && !startsWith(github.event.head_commit.message, 'publish-only:') && !startsWith(github.event.head_commit.message, 'qnap-only:'))
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: Windows
-            architecture: "'amd64', 'x86_64'"
-          - os: ubuntu-22.04
-            platform: Linux
-            architecture: "'amd64', 'x86_64'"
-          - os: macos-15
-            platform: macOS
-            architecture: "'arm64', 'aarch64'"
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install desktop build dependencies
-        run: python -m pip install -r deploy/desktop/requirements.txt
-      - name: Verify setup protocol and transport
-        run: |
-          python -m unittest discover -s tests -p test_setup_protocol.py
-          python -m unittest discover -s tests -p test_desktop_setup.py
-          python -m unittest discover -s tests -p test_desktop_pty.py
-          python -m unittest discover -s tests -p test_release_metadata.py
-      - uses: actions/download-artifact@v4
-        with:
-          name: preview-image-input
-          path: TrueNAS/images
-      - name: Verify installer target architecture
-        run: python -c "import platform; assert platform.machine().lower() in (${{ matrix.architecture }}), platform.machine()"
-      - name: Build native installer
-        run: python deploy/desktop/build.py dist --images-manifest images/images.json
-      - name: Check graphical wizard on Linux
-        if: matrix.platform == 'Linux'
-        run: xvfb-run -a './dist/PlexConfigControl Setup' --self-test
-      - name: Check graphical wizard on Windows
-        if: matrix.platform == 'Windows'
-        shell: pwsh
-        run: |
-          $process = Start-Process -FilePath './dist/PlexConfigControl Setup.exe' -ArgumentList '--self-test' -PassThru -Wait
-          if ($process.ExitCode -ne 0) { throw "Desktop self-test failed with $($process.ExitCode)" }
-      - name: Check graphical wizard on macOS
-        if: matrix.platform == 'macOS'
-        run: |
-          './dist/PlexConfigControl Setup.app/Contents/MacOS/PlexConfigControl Setup' --self-test
-      - name: Archive executable permissions
-        shell: bash
-        run: tar -czf '${{ matrix.platform }}.tar.gz' -C dist .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-${{ matrix.platform }}
-          path: TrueNAS/${{ matrix.platform }}.tar.gz
-          compression-level: 0
-          retention-days: 14
-  package:
-    needs: [build, backup-layout]
-    if: >-
-      ${{ !cancelled() && needs.build.result == 'success' &&
-      (needs.backup-layout.result == 'success' ||
-       (github.ref_name == 'qualification/truenas-1.6.7-preview7' && needs.backup-layout.result == 'skipped')) }}
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macOS, Windows, Linux]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: desktop-${{ matrix.platform }}
-          path: TrueNAS/artifacts
-      - name: Package the independent native installer
-        run: python deploy/desktop/package.py artifacts/${{ matrix.platform }}.tar.gz release ${{ matrix.platform }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: truenas-167-preview7-input-${{ matrix.platform }}
-          path: TrueNAS/release/*
-          compression-level: 0
-          retention-days: 7
-          if-no-files-found: error
   native-distribution:
-    needs: package
-    if: ${{ !cancelled() && needs.package.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -214,11 +22,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: da9ec05bc22b79860295fe2b08226541d1495364
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify the candidate source and package jobs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48608876359" --jq '.head_sha + ":" + .conclusion' |
+            grep -Fx 'da9ec05bc22b79860295fe2b08226541d1495364:success'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48608876359/jobs" |
+            jq -e '[.jobs[] | select(.name | startswith("package ("))] | length == 3 and all(.conclusion == "success")'
       - uses: actions/download-artifact@v4
         with:
+          run-id: 48608876359
+          github-token: ${{ github.token }}
           name: truenas-167-preview7-input-${{ matrix.platform }}
           path: TrueNAS/download
       - name: Launch the independent installer from its downloaded ZIP
