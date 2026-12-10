@@ -14,6 +14,14 @@ on:
         description: Successful application regression run ID
         required: true
         type: string
+      browser_run:
+        description: Successful retail browser regression run ID
+        required: true
+        type: string
+      worker_run:
+        description: Successful production worker verification run ID
+        required: true
+        type: string
 permissions:
   contents: write
   actions: read
@@ -28,6 +36,8 @@ jobs:
       TRUENAS_RUN: ${{ inputs.truenas_run }}
       QNAP_RUN: ${{ inputs.qnap_run }}
       REGRESSION_RUN: ${{ inputs.regression_run }}
+      BROWSER_RUN: ${{ inputs.browser_run }}
+      WORKER_RUN: ${{ inputs.worker_run }}
     steps:
       - name: Match qualification to this source revision
         run: |
@@ -40,6 +50,8 @@ jobs:
           verify "$TRUENAS_RUN" .github/workflows/truenas-1.6.8.yml
           verify "$QNAP_RUN" .github/workflows/qnap-1.6.8.yml
           verify "$REGRESSION_RUN" .github/workflows/tests.yml
+          verify "$BROWSER_RUN" .github/workflows/desktop-browsers.yml
+          verify "$WORKER_RUN" .github/workflows/production-worker.yml
           gh api "repos/$GH_REPO/actions/runs/$TRUENAS_RUN/jobs?per_page=100" |
             jq -e '[.jobs[] | select(.name | startswith("Linux compatibility ("))] |
               length == 7 and all(.conclusion == "success")' >/dev/null

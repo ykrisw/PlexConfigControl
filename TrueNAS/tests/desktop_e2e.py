@@ -129,7 +129,8 @@ def exercise(driver, api, url, output):
     wait.until(lambda _:len(api.posts)==2)
     assert api.posts[-1]['confirmation']=='RESTORE' and api.posts[-1]['sha256']=='b'*64
     api.complete()
-    wait.until(lambda _:'sukcesem' in visible('[data-panel=restore] [data-operation-result]').text)
+    result = '[data-panel=restore] [data-operation-result]'
+    wait.until(lambda _: f'Przywrócenie konfiguracji powiodło się. Archiwum: {NAME}' in visible(result).text)
     assert api.plex=='STOPPED'
     screenshot('restore-completed-fixture-only')
     tab('dashboard');click('[data-logout]');visible('.pcc-login')
