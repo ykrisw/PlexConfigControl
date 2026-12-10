@@ -87,7 +87,7 @@ with sync_playwright() as p:
     page=browser.new_page()
     page.route('**/*',fixture.route)
     page.goto(execution.ORIGIN)
-    expect(page.locator('.pcc-brand')).to_contain_text('PlexConfigControl QuTS hero v1.6.7')
+    expect(page.locator('.pcc-brand')).to_contain_text('PlexConfigControl QuTS hero v1.6.8')
     assert page.locator('.pcc-shell').evaluate("(e) => getComputedStyle(e).borderRadius") == '0px'
     assert page.locator('.pcc-brand-version').evaluate(
         "(e) => getComputedStyle(e).fontWeight === '400' && Math.abs(parseFloat(getComputedStyle(e).fontSize)/parseFloat(getComputedStyle(e.parentElement).fontSize)-0.4)<0.001")

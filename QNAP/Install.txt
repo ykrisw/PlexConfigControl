@@ -1,0 +1,13 @@
+PlexConfigControl 1.6.8 for QNAP QuTS hero x86-64
+
+EN
+Extract this ZIP and install the included QPKG manually in App Center.
+Use QuTS hero on an x86-64 NAS with ZFS. Open PlexConfigControl in App Center.
+The package is unsigned. Keep your existing archives and logs during an upgrade.
+
+PL
+Rozpakuj ZIP i zainstaluj dołączony plik QPKG ręcznie w App Center.
+Wymagany jest QuTS hero na NAS-ie x86-64 z ZFS. Otwórz PlexConfigControl w App Center.
+Pakiet nie jest podpisany. Przy aktualizacji zachowaj dotychczasowe archiwa i logi.
+
+License / Licencja: MIT (LICENSE)

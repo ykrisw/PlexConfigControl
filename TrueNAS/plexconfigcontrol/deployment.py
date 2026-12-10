@@ -16,8 +16,6 @@ _ARCHIVES = '/var/lib/plex-archives'
 _CONFIG = '/var/lib/plex-config'
 _SOCKET = _STATE + '/execution.sock'
 _SECRETS = '/run/pcc-secrets'
-PANEL_UID = 568
-PANEL_GID = 568
 
 
 def _path(value):
@@ -84,7 +82,7 @@ class Deployment:
         panel = {
             'image': self.panel_image,
             'pull_policy': 'never',
-            'user': f'{PANEL_UID}:{PANEL_GID}',
+            'user': '568:568',
             'restart': 'unless-stopped',
             'read_only': True,
             'cap_drop': ['ALL'],

@@ -1,4 +1,4 @@
-# PlexConfigControl 1.6.7 TrueNAS Scale Preview 10 — installation
+# PlexConfigControl 1.6.8 TrueNAS SCALE — installation
 
 Download the ZIP for your operating system, extract it and open the installer.
 
@@ -35,12 +35,9 @@ with sudo access. The official Plex app must be named `plex` and use a separate
 `config` iXVolume. Plex must be running during installation. Choose an existing
 data dataset for backup archives. A fresh installation stores its private files
 in the `pcc` iXVolume and application state in `state`. Archives and logs go to
-the selected backup folder. To reuse a folder after reinstalling,
-select the same dataset and folder name. The existing folder and its `Logs`
-subfolder must be real directories on that dataset and accessible to PCC.
-Setup preserves their contents, ownership and permissions. Select an existing
-`Plex Config` when Setup offers it. After installation, supported archives in
-that folder appear in the panel, including archives with an earlier prefix.
+the selected backup folder. Setup creates a new folder and its `Logs` subfolder. Existing folders and
+permissions are preserved. Compatible archives placed in the new folder
+appear automatically in the panel.
 
 These installers are not publisher-signed. Your computer may require approval
 before launching a downloaded installer. On Linux, the executable must retain
@@ -60,16 +57,16 @@ MIT license. https://github.com/ykrisw/PlexConfigControl
 
 Normal setup does not require finding a CA file. After authenticating the NAS over SSH, setup reads its configured public HTTPS certificate. It can identify the signing CA from public certificates in your computer's system stores. Unrelated certificates are not trusted: the issuer chain must cryptographically match the NAS certificate obtained over SSH. If no issuer is available, setup can use an exact certificate pin. A public PEM file chooser is a fallback; private keys are never requested.
 
-For an installed app, run Setup and choose **Update application** to install 1.6.7 TrueNAS Scale Preview 10. An old stopped or unhealthy app can be updated if its local state and operation checks permit it. Then choose **Repair connection** when the API certificate/CA has changed. Setup verifies the NAS certificate through SSH, updates only PCC's public trust file and restarts PCC. Settings, API keys, Plex data, archives and logs are retained. A trust repair cannot interrupt a live operation; retained recovery records and snapshots remain for review after connectivity returns.
+For an installed app, run Setup and choose **Update application** to install 1.6.8 TrueNAS SCALE. An old stopped or unhealthy app can be updated if its local state and operation checks permit it. Then choose **Repair connection** when the API certificate/CA has changed. Setup verifies the NAS certificate through SSH, updates only PCC's public trust file and restarts PCC. Settings, API keys, Plex data, archives and logs are retained. A trust repair cannot interrupt a live operation; retained recovery records and snapshots remain for review after connectivity returns.
 
 Renewal under the same stored CA is accepted automatically. Replacing the CA or renewing an exact-certificate pin requires repair through independently authenticated SSH. The panel remains available and shows a specific connection error instead of depending on remote API readiness. An expired certificate or a certificate for the wrong NAS address still requires correcting the NAS HTTPS configuration; certificate checking is never disabled.
 
 Enter the NAS DNS name in Setup when its HTTPS certificate covers that DNS name rather than its numeric IP. The installer keeps that name for hostname verification and checks that it resolves to the NAS being installed. Entering an address absent from the certificate is not fixed by turning off verification.
 
-### Complete Uninstall — 1.6.7 Preview 10
+### Complete Uninstall — 1.6.8
 
 Setup checks the contents of the ZIP before connecting. It transfers the verified x86-64 images only for installation or update. The NAS does not need an image registry account. Allow additional temporary space for the upload, its verified private copy and the imported Docker layers.
 
-Connect with the same TrueNAS administrator account used for Setup, choose **Complete Uninstall** and review the prompt. PCC must have no active or unresolved operation. The dedicated PCC app and confirmed resources can be removed while Plex keeps running and the archive folder, logs and user snapshots stay in place. To resume after an interruption in Preview 6 or 7, reconnect with Preview 10 and select **Complete Uninstall**, even if PCC is absent from Apps. Standard TrueNAS Delete does not revoke the PCC key or remove its dedicated identity. The installer can diagnose an older installation without an ownership record. Only the administrator can resolve ambiguous records through the TrueNAS administration interface.
+Connect with the same TrueNAS administrator account used for Setup, choose **Complete Uninstall** and review the prompt. PCC must have no active or unresolved operation. The dedicated PCC app and confirmed resources can be removed while Plex keeps running and the archive folder, logs and user snapshots stay in place. To resume after an interruption in Preview 6 or 7, reconnect using 1.6.8 and select **Complete Uninstall**, even if PCC is absent from Apps. Standard TrueNAS Delete does not revoke the PCC key or remove its dedicated identity. The installer can diagnose an older installation without an ownership record. Only the administrator can resolve ambiguous records through the TrueNAS administration interface.
 
 Setup can remove obsolete temporary snapshots with a verified name and creation transaction. If ownership or recovery is uncertain, removal stops. For a ZFS error, keep the command and its reason from the installer message. The administrator can also read `uninstall_error` in the root-only `ownership.json` under the Apps pool.

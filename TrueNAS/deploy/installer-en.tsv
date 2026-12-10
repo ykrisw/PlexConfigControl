@@ -223,18 +223,3 @@ Nie można potwierdzić zapisu własności migawki PCC.	Cannot verify the PCC sn
 Nie można potwierdzić listy migawek.	Cannot verify the snapshot inventory.
 Migawka PCC wymaga weryfikacji administratora.	The PCC snapshot requires administrator review.
 TrueNAS nadal widzi migawkę PCC.	TrueNAS still lists the PCC snapshot.
-Nazwa folderu kopii	Backup folder name
-Nie można użyć folderu kopii:	Cannot reuse the backup folder:
-Folder kopii zmienił się podczas wyboru.	The backup folder changed during selection.
-Istniejący folder kopii zostanie użyty ponownie. Archiwa i logi zostaną zachowane.	The existing backup folder will be reused. Archives and logs will be preserved.
-Folder kopii lub Logs zmienił się po sprawdzeniu. Wybierz folder ponownie.	The backup folder or Logs changed after review. Select the folder again.
-Folder kopii musi być katalogiem bez dowiązania symbolicznego.	The backup folder must be a directory without a symlink.
-Brakuje katalogu Logs poprzedniej instalacji.	The Logs directory from the previous installation is missing.
-Logs musi być katalogiem bez dowiązania symbolicznego.	Logs must be a directory without a symlink.
-Folder kopii i Logs muszą być na tym samym systemie plików co katalog nadrzędny.	The backup folder and Logs must be on the same filesystem as the selected parent.
-Folder kopii i Logs muszą być na wybranym datasecie ZFS.	The backup folder and Logs must be on the selected ZFS dataset.
-Nie można potwierdzić datasetu folderu kopii lub Logs.	Cannot verify the ZFS dataset for the backup folder or Logs.
-Dataset folderu kopii jest tylko do odczytu.	The backup dataset is read-only.
-Folder kopii lub Logs nie pozwala na zapis.	The backup folder or Logs does not allow writes.
-Nie udało się sprawdzić dostępu panelu do folderu kopii.	Could not verify panel access to the backup folder.
-Panel PCC (UID/GID 568:568) nie może otworzyć lub odczytać folderu kopii.	The PCC panel (UID/GID 568:568) could not open or list the backup folder.

@@ -20,14 +20,13 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from plexconfigcontrol.host_install import (APPS_MOUNT, APP, InstallError, LocalMiddleware,
-    check_archive_reuse, destination_identity, form_settings, require_truenas_version, _verify_private_file)
+from plexconfigcontrol.host_install import APPS_MOUNT, APP, InstallError, LocalMiddleware, form_settings, require_truenas_version, _verify_private_file
 from plexconfigcontrol.installation import password_verifier
 from plexconfigcontrol.installation_storage import plan_storage
 from plexconfigcontrol.naming import folder_component
 from plexconfigcontrol.plex_runtime import PlexRuntimeError, detect_plex_runtime
 from plexconfigcontrol.plex_storage import StorageDiscoveryError, _zfs
-from plexconfigcontrol.storage import DestinationChanged, RenameRequired
+from plexconfigcontrol.storage import RenameRequired
 
 ROLES = ["APPS_READ", "FILESYSTEM_ATTRS_READ", "SNAPSHOT_READ", "SNAPSHOT_WRITE", "SNAPSHOT_DELETE"]
 CERT_NAME = "pcc_lan_https"
@@ -335,35 +334,19 @@ def suggest_archive_folder(parent, base):
     return None
 
 
-def ask_archive_folder(parent, *, reuse=None):
-    default = "Plex Config" if reuse else suggest_archive_folder(parent, "Plex Config")
-    label = "Nazwa folderu kopii" if reuse else "Nazwa nowego folderu kopii"
+def ask_archive_folder(parent):
+    default = suggest_archive_folder(parent, "Plex Config")
     while True:
         try:
-            prompt = f"{label} [{default}]: " if default else f"{label}: "
+            prompt = f"Nazwa nowego folderu kopii [{default}]: " if default else "Nazwa nowego folderu kopii: "
             folder = folder_component(input(prompt).strip() or default)
         except ValueError:
             print("Wpisz poprawną nazwę folderu, bez ukośników i znaków specjalnych.", flush=True)
             continue
         if not os.path.lexists(parent / folder):
             return folder
-        if reuse:
-            try:
-                reuse(folder)
-            except (InstallError, ValueError, OSError, DestinationChanged) as error:
-                print(f"Nie można użyć folderu kopii: {error}", flush=True)
-            else:
-                return folder
-        else:
-            print(f"Folder {parent / folder} już istnieje. Wpisz inną nazwę.", flush=True)
+        print(f"Folder {parent / folder} już istnieje. Wpisz inną nazwę.", flush=True)
         default = suggest_archive_folder(parent, folder)
-
-
-def archive_plan(api, parent, folder, prefix, archive_filesystem, *, reuse_existing=False):
-    plan = plan_storage(api, str(parent), folder_name=folder, archive_prefix=prefix, reuse_existing=reuse_existing)
-    if plan.existing:
-        check_archive_reuse(api, plan.existing, archive_filesystem)
-    return plan
 
 
 def resume_command(config):
@@ -542,15 +525,10 @@ def preflight(client, args, private, *, check_preparation=True):
     apps_dataset = client.call("docker.config").get("dataset")
     if not apps_dataset or _zfs(api, APPS_MOUNT) != (apps_dataset, APPS_MOUNT):
         raise ValueError("Wybierz i uruchom pulę aplikacji w TrueNAS → Apps.")
-    archive_filesystem = _zfs(api, str(parent))
-    archive_dataset, _ = archive_filesystem
+    archive_dataset, _ = _zfs(api, str(parent))
     if archive_dataset == apps_dataset or archive_dataset.startswith(apps_dataset + "/"):
         raise ValueError("Wybierz katalog archiwów poza pamięcią TrueNAS Apps.")
-    managed = getattr(args, "desktop", False)
-    plan = archive_plan(api, parent, args.folder, args.prefiks, archive_filesystem, reuse_existing=managed)
-    identity = destination_identity(plan.existing)
-    if getattr(args, "archive_selection", identity) != identity:
-        raise InstallError("Folder kopii lub Logs zmienił się po sprawdzeniu. Wybierz folder ponownie.")
+    plan = plan_storage(api, str(parent), folder_name=args.folder, archive_prefix=args.prefiks)
     if archive_dataset == plan.plex.dataset or archive_dataset.startswith(plan.plex.dataset + "/"):
         raise ValueError("Archiwa muszą być poza datasetem konfiguracji Plexa.")
     target = parent / plan.naming.folder_name
@@ -580,10 +558,6 @@ def preflight(client, args, private, *, check_preparation=True):
                        "api_key_file": str(key), "api_ca_file": str(ca)},
         "plex": {"storage_mode": "automatic"},
     }
-    if managed:
-        values["backup"]["destination_identity"] = identity
-        if plan.existing:
-            print("Istniejący folder kopii zostanie użyty ponownie. Archiwa i logi zostaną zachowane.", flush=True)
     form_settings(values, panel_image="plexconfigcontrol:0.1.0",
                   worker_image="plexconfigcontrol-worker:0.1.0-base", sqlite_version=sqlite_version)
     private_location = Path(APPS_MOUNT) / "app_mounts" / APP / "pcc" if getattr(args, "desktop", False) else private
@@ -983,20 +957,7 @@ def main():
             if args.krok != "certyfikat":
                 args.archiwa = archive_parent(args.archiwa)
                 if args.folder is None:
-                    if args.desktop:
-                        args.archive_selection = None
-                        api = LocalMiddleware()
-
-                        def review_existing(folder):
-                            plan = archive_plan(api, args.archiwa, folder, args.prefiks,
-                                                _zfs(api, str(args.archiwa)), reuse_existing=True)
-                            if plan.existing is None:
-                                raise InstallError("Folder kopii zmienił się podczas wyboru.")
-                            args.archive_selection = destination_identity(plan.existing)
-
-                        args.folder = ask_archive_folder(args.archiwa, reuse=review_existing)
-                    else:
-                        args.folder = ask_archive_folder(args.archiwa)
+                    args.folder = ask_archive_folder(args.archiwa)
                 if args.port is None:
                     args.port = 8787 if args.desktop and panel_port_available(args.ip, 8787) else ask_panel_port(args.ip)
                 if not 1024 <= args.port <= 65535:
@@ -1038,8 +999,6 @@ def main():
                 return result
     except RenameRequired:
         parser.exit(1, "Wybrany folder kopii już istnieje. Podaj inną nazwę folderu.\n")
-    except DestinationChanged as error:
-        parser.exit(1, f"Przerwano: {error}\n")
     except StorageDiscoveryError as error:
         parser.exit(1, f"Nie potwierdzono konfiguracji Plexa. Sprawdź, czy aplikacja plex działa i używa osobnego iXVolume dla /config ({error.code}).\n")
     except (ValueError, FileExistsError, FileNotFoundError, ssl.SSLError, InstallError, PlexRuntimeError) as error:
