@@ -1,5 +1,5 @@
 """Complete Uninstall over the desktop installer's existing admin connection."""
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -11,14 +11,93 @@ import subprocess
 from .host_install import APP, APPS_MOUNT, InstallError
 from .host_ownership import (LABEL, ORDER, PRIVATE_FILES, STATE, Ownership, app_datasets,
                              command, fingerprint, maintenance_lock, query_one, sync)
+from .host_uninstall_snapshots import obsolete_snapshots, remove_obsolete_snapshot
 from .host_update import _details, _ensure_idle, _ensure_no_app_job
 from .image_bundle import REPOSITORIES, docker, inspect, remove_probe
 from .locking import OperationBusy, operation_lock
-from .plex_storage import _zfs
+from .plex_storage import StorageDiscoveryError, _zfs
 from .setup_protocol import confirm_uninstall, emit
 
 PROJECT = 'ix-' + APP
 APP_CONFIG = Path(APPS_MOUNT) / 'app_configs' / APP
+
+
+def failure_detail(error):
+    if isinstance(error, InstallError):
+        return str(error)
+    if isinstance(error, subprocess.CalledProcessError):
+        return f'exit {error.returncode}'
+    if isinstance(error, subprocess.TimeoutExpired):
+        return f'timeout {error.timeout} s'
+    if isinstance(error, OSError):
+        return f'{type(error).__name__}, errno {error.errno}'
+    # RPC arguments and exception payloads can carry credentials.
+    return type(error).__name__
+
+
+@contextmanager
+def uninstall_step(journal, step):
+    try:
+        yield
+    except Exception as error:
+        detail = f'{step}: {failure_detail(error)}'
+        journal.record['uninstall_error'] = detail
+        try:
+            journal.save()
+        except OSError:
+            pass
+        raise InstallError(detail) from None
+
+
+def zfs_change(action, name):
+    try:
+        command('zfs', action, name)
+    except (OSError, subprocess.SubprocessError) as error:
+        # stderr from the exact ZFS operation is safe to report. Keep it on
+        # one line so the desktop can display and copy the full reason.
+        stderr = getattr(error, 'stderr', '') or ''
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors='replace')
+        reason = ' '.join(''.join(c if c.isprintable() else ' ' for c in stderr).split())[:300]
+        detail = failure_detail(error)
+        raise InstallError(f'zfs {action} {name} ({detail})' + (f': {reason}' if reason else '')) from None
+
+
+def operation_state(api, journal, datasets):
+    path = STATE / 'state'
+    name = journal.dataset + '/app_mounts/' + APP + '/state'
+    if os.path.lexists(path):
+        if path.resolve() != path or not path.is_dir():
+            raise InstallError('Nie można potwierdzić ścieżki stanu PCC.')
+        try:
+            mounted = _zfs(api, str(path)) == (name, str(path))
+        except StorageDiscoveryError:
+            mounted = False
+        if mounted and name in datasets:
+            return path
+        if mounted or any(path.iterdir()):
+            raise InstallError('Nie można potwierdzić ścieżki stanu PCC.')
+    if name not in datasets or journal.record.get('uninstall_checked_state') == datasets[name]:
+        return None
+    # An interrupted ZFS destroy may have unmounted the noauto dataset.
+    # Mount it only to verify recovery state, with no path or property changes.
+    properties = command('zfs', 'list', '-Hp', '-o', 'guid,mountpoint,mounted', name)
+    if properties.split('\t') != [datasets[name], str(path), 'no']:
+        raise InstallError('Nie można potwierdzić punktu montowania stanu PCC.')
+    zfs_change('mount', name)
+    if path.resolve(strict=True) != path or _zfs(api, str(path)) != (name, str(path)):
+        raise InstallError('Nie można potwierdzić punktu montowania stanu PCC.')
+    return path
+
+
+def snapshot_scope(record, compose):
+    if not compose:
+        return record.get('plex_dataset')
+    args = compose['services']['worker']['command']
+    dataset = args[args.index('--dataset') + 1]
+    if not re.fullmatch(r'[A-Za-z0-9_./:-]+', dataset) or record.get('plex_dataset', dataset) != dataset:
+        raise InstallError('Nie można potwierdzić datasetu Plexa.')
+    return dataset
 
 
 def compose_identity(compose, instance):
@@ -50,6 +129,8 @@ def docker_project(compose, instance):
     container_ids = docker('ps', '-aq', '--no-trunc', '--filter', 'label=' + label).split()
     if container_ids:
         containers = json.loads(docker('inspect', '--type', 'container', *container_ids))
+        if {container['Id'] for container in containers} != set(container_ids):
+            raise InstallError('Cannot verify Docker project inventory')
         for container in containers:
             labels = container['Config']['Labels']
             if (labels.get(LABEL) != instance or labels.get('com.docker.compose.service')
@@ -85,6 +166,26 @@ def verify_dataset_users(owned_containers):
                 source = mount.get('Source')
                 if source and Path(source).resolve().is_relative_to(STATE):
                     raise InstallError('Inny kontener używa datasetu PCC. Wymagana jest kontrola administratora.')
+
+
+def verify_mounts(datasets):
+    root = next(iter(sorted(datasets))) if datasets else None
+    if not root:
+        return
+    parent = root.split('/app_mounts/', 1)[0] + '/app_mounts/'
+    expected = {str(STATE.parent / name.removeprefix(parent)): name for name in datasets}
+    seen = set()
+    for line in Path('/proc/self/mountinfo').read_text().splitlines():
+        before, after = line.split(' - ', 1)
+        _, _, _, source_root, target, *_ = before.split()
+        filesystem, source, *_ = after.split()
+        is_pcc_path = target == str(STATE) or target.startswith(str(STATE) + '/')
+        if not is_pcc_path and source not in datasets:
+            continue
+        if (target in seen or filesystem != 'zfs' or source_root != '/'
+                or expected.get(target) != source):
+            raise InstallError('Nie można potwierdzić podmontowań datasetów PCC.')
+        seen.add(target)
 
 
 def identity_snapshot(client, record):
@@ -217,9 +318,10 @@ def remove_owned_app(api, client, journal):
     containers, _, _ = docker_project(compose if app else residual_project, journal.instance)
     if datasets:
         verify_dataset_users(containers)
+        verify_mounts(datasets)
     identity_snapshot(client, record)
     private_plan(record)
-    print('Scope: recorded PCC app, images, identities and private files. Plex, archives, logs and snapshots are preserved.')
+    print('Scope: recorded PCC resources. Plex data, archives and user logs are preserved.', flush=True)
     summary = ', '.join([*(row.get('username') or row['name'] for row in record['identities'].values()),
                          *(record['images']), *(record['datasets']), *(record['private'])])
     emit('stage', code='UNINSTALL_CONFIRM')
@@ -228,31 +330,48 @@ def remove_owned_app(api, client, journal):
     # Keep the worker's own lock from the idle check through the confirmed
     # stop. An already deleted app cannot run workers through the PCC project.
     emit('stage', code='UNINSTALL_REMOVE')
-    state = STATE / 'state'
-    has_state = state.is_dir()
-    if has_state and (state.resolve(strict=True) != state or _zfs(api, str(state)) != (
-            f'{journal.dataset}/app_mounts/{APP}/state', str(state))):
-        raise InstallError('PCC operation state is not on its recorded dataset')
-    with operation_lock(state) if has_state else nullcontext():
+    with uninstall_step(journal, 'Stan PCC'):
+        if app_datasets(api, journal.dataset) != datasets:
+            raise InstallError('PCC dataset inventory changed after review')
+        state = operation_state(api, journal, datasets)
+    with uninstall_step(journal, 'Aplikacja i kontenery PCC'), (operation_lock(state) if state else nullcontext()):
         _ensure_no_app_job(api)
-        if has_state:
+        if state:
             _ensure_idle()
+            scope = snapshot_scope(record, compose)
+            try:
+                for name, txg in obsolete_snapshots(api, client, state, scope).items():
+                    remove_obsolete_snapshot(client, name, txg)
+            except Exception as error:
+                raise InstallError(f'Migawki PCC: {failure_detail(error)}') from None
+            record['uninstall_checked_state'] = datasets[journal.dataset + '/app_mounts/' + APP + '/state']
+            if scope:
+                record['plex_dataset'] = scope
+            journal.save()
         if app:
             if app_status(api) != app or api.call('app.config', APP) != compose:
                 raise InstallError('Apps state changed after review')
-            if not has_state:
+            if not state:
                 raise InstallError('The PCC operation state is unavailable')
             if app['state'] not in ('RUNNING', 'STOPPED', 'CRASHED'):
                 raise InstallError('Wait until PCC app maintenance has finished')
             if app['state'] != 'STOPPED':
-                api.stop()
+                try:
+                    api.stop()
+                except InstallError:
+                    current = app_status(api)
+                    if not current or current['state'] != 'STOPPED':
+                        raise
             stopped = app_status(api)
             if not stopped or stopped['state'] != 'STOPPED':
                 raise InstallError('TrueNAS did not confirm PCC STOP')
             record['stage'] = 'stopped'
             record['uninstall_services'] = sorted(services)
             journal.save()
-        remove_identity(client, journal, 'api_key')
+        try:
+            remove_identity(client, journal, 'api_key')
+        except Exception as error:
+            raise InstallError(f'api_key.delete: {failure_detail(error)}') from None
         if app:
             docker_project(compose, journal.instance)
             if app_datasets(api, journal.dataset) != datasets:
@@ -261,9 +380,12 @@ def remove_owned_app(api, client, journal):
             # defaults it to false, so both releases accept this payload.
             try:
                 api._call('app.delete', (APP, {'remove_ix_volumes': False, 'remove_images': False}), job=True)
-            except InstallError:
+            except InstallError as error:
                 # A lost response may follow a completed delete. Never submit it twice here.
-                pass
+                try:
+                    confirm_app_absent(api)
+                except InstallError as confirmation:
+                    raise InstallError(f'{error} {confirmation}') from None
         confirm_app_absent(api)
         containers, networks, volumes = docker_project(residual_project, journal.instance)
         if containers:
@@ -278,40 +400,50 @@ def remove_owned_app(api, client, journal):
             docker('volume', 'rm', name)
         for name in networks:
             docker('network', 'rm', name)
-    if any(docker_project(residual_project, journal.instance)):
-        raise InstallError('Docker still reports resources in the PCC project')
-    # Release the lock and its open directory descriptor before ZFS unmounts state.
-    # The host maintenance lock remains held and the app and workers are absent.
-    for name in sorted(datasets, key=lambda name: (-name.count('/'), name)):
+    with uninstall_step(journal, 'Datasety PCC'):
         confirm_app_absent(api)
-        verify_dataset_users([])
-        remaining = app_datasets(api, journal.dataset)
-        if any(datasets.get(candidate) != guid for candidate, guid in remaining.items()):
-            raise InstallError('Dataset changed during cleanup')
-        if name not in remaining:
-            continue
-        # pool.dataset.delete can reject internal ix-apps paths and remove
-        # attachments. A plain ZFS destroy refuses snapshots, children and busy mounts.
-        try:
-            command('zfs', 'destroy', name)
-        except (OSError, subprocess.SubprocessError):
-            raise InstallError('Nie usunięto datasetu PCC. Sprawdź migawki i użycie datasetu.') from None
-    confirm_app_absent(api)
-    if app_datasets(api, journal.dataset):
-        raise InstallError('TrueNAS did not confirm removal of the PCC datasets')
-    if os.path.lexists(STATE) and (
-            STATE.resolve() != STATE or not STATE.is_dir() or any(STATE.iterdir())):
-        raise InstallError('W katalogu montowania PCC pozostały dane. Wymagana jest kontrola administratora.')
+        if any(docker_project(residual_project, journal.instance)):
+            raise InstallError('Docker still reports resources in the PCC project')
+        # The operation lock and SQLite connections are closed before unmount.
+        # The host maintenance lock is still held, with app and workers absent.
+        for name in sorted(datasets, key=lambda name: (-name.count('/'), name)):
+            confirm_app_absent(api)
+            verify_dataset_users([])
+            remaining = app_datasets(api, journal.dataset)
+            if any(datasets.get(candidate) != guid for candidate, guid in remaining.items()):
+                raise InstallError('Dataset changed during cleanup')
+            verify_mounts(remaining)
+            if name not in remaining:
+                continue
+            # pool.dataset.delete can reject ix-apps paths and remove attachments.
+            # ZFS without flags refuses snapshots, children and busy mounts.
+            print(f'zfs destroy {name}', flush=True)
+            zfs_change('destroy', name)
+            if name in app_datasets(api, journal.dataset):
+                raise InstallError(f'zfs destroy {name}: dataset still present')
+        confirm_app_absent(api)
+        if app_datasets(api, journal.dataset):
+            raise InstallError('TrueNAS did not confirm removal of the PCC datasets')
+        if os.path.lexists(STATE) and (
+                STATE.resolve() != STATE or not STATE.is_dir() or any(STATE.iterdir())):
+            raise InstallError('W katalogu montowania PCC pozostały dane. Wymagana jest kontrola administratora.')
     record['stage'] = 'app_removed'
     journal.save()
     emit('stage', code='UNINSTALL_CLEANUP')
     for kind in ORDER[1:]:
-        remove_identity(client, journal, kind)
-    remove_images(record)
-    for name in record.get('probes', []):
-        remove_probe(name, journal.instance)
-    remove_private(record)
-    journal.finish()
+        with uninstall_step(journal, f'{kind}.delete'):
+            remove_identity(client, journal, kind)
+    with uninstall_step(journal, 'Obrazy Docker'):
+        remove_images(record)
+    with uninstall_step(journal, 'Wolumeny testowe PCC'):
+        for name in record.get('probes', []):
+            remove_probe(name, journal.instance)
+    with uninstall_step(journal, 'Prywatne pliki PCC'):
+        remove_private(record)
+    with uninstall_step(journal, 'Dziennik własności PCC'):
+        if identity_snapshot(client, record):
+            raise InstallError('TrueNAS still reports PCC identities')
+        journal.finish()
     emit('uninstalled')
 
 

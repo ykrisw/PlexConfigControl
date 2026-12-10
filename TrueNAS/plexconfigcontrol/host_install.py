@@ -59,12 +59,18 @@ class LocalMiddleware:
             version = result.stdout.strip()
             if method == 'system.version' and version.startswith('TrueNAS-'):
                 return version
-            # Some midclt versions print app.delete's boolean as Python text.
-            if method == 'app.delete' and version in ('True', 'False'):
+            # midclt may print job booleans as Python text.
+            if method in ('app.stop', 'app.delete') and version in ('True', 'False'):
                 return version == 'True'
             return json.loads(result.stdout)
-        except (OSError, subprocess.SubprocessError, ValueError):
-            raise InstallError(f'TrueNAS did not confirm {method}') from None
+        except subprocess.CalledProcessError as error:
+            raise InstallError(f'TrueNAS did not confirm {method} (midclt exit {error.returncode}).') from None
+        except subprocess.TimeoutExpired:
+            raise InstallError(f'TrueNAS did not confirm {method} (midclt timeout).') from None
+        except OSError as error:
+            raise InstallError(f'TrueNAS did not confirm {method} (midclt errno {error.errno}).') from None
+        except ValueError:
+            raise InstallError(f'TrueNAS did not confirm {method} (invalid midclt response).') from None
 
     def allocate_state(self, deployment, *, managed_private=False):
         name = deployment.panel_image.rsplit('/', 1)[-1]
@@ -370,6 +376,7 @@ def install_app(api, settings, expected, *, confirmed=False, plex_reference=None
     if ownership:
         from .host_ownership import LABEL, app_datasets
         ownership.record['datasets'] = app_datasets(api, ownership.dataset)
+        ownership.record['plex_dataset'] = deployment.plex_dataset
         labels = {LABEL: ownership.instance}
         for service in compose['services'].values():
             service.setdefault('labels', {}).update(labels)

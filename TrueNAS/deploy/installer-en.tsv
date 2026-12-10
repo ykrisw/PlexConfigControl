@@ -207,3 +207,19 @@ Pozostała konfiguracja aplikacji PCC. Wymagana jest kontrola administratora.	PC
 Nie usunięto datasetu PCC. Sprawdź migawki i użycie datasetu.	Could not remove the PCC dataset. Check snapshots and dataset usage.
 W katalogu montowania PCC pozostały dane. Wymagana jest kontrola administratora.	Data remains in the PCC mount directory. Administrator review required.
 Inny kontener używa datasetu PCC. Wymagana jest kontrola administratora.	Another container uses a PCC dataset. Administrator review required.
+Stan PCC	PCC state
+Aplikacja i kontenery PCC	PCC app and containers
+Datasety PCC	PCC datasets
+Obrazy Docker	Docker images
+Wolumeny testowe PCC	PCC probe volumes
+Prywatne pliki PCC	PCC private files
+Dziennik własności PCC	PCC ownership journal
+Nie można potwierdzić ścieżki stanu PCC.	Cannot verify the PCC state path.
+Nie można potwierdzić punktu montowania stanu PCC.	Cannot verify the PCC state mount point.
+Nie można potwierdzić podmontowań datasetów PCC.	Cannot verify the PCC dataset mounts.
+Nie można potwierdzić datasetu Plexa.	Cannot verify the Plex dataset.
+Migawki PCC	PCC snapshots
+Nie można potwierdzić zapisu własności migawki PCC.	Cannot verify the PCC snapshot ownership record.
+Nie można potwierdzić listy migawek.	Cannot verify the snapshot inventory.
+Migawka PCC wymaga weryfikacji administratora.	The PCC snapshot requires administrator review.
+TrueNAS nadal widzi migawkę PCC.	TrueNAS still lists the PCC snapshot.
