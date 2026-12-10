@@ -1,0 +1,22 @@
+name: Read qualification diagnostics
+on:
+  push:
+    branches: [qualification/1.6.8-ci-evidence]
+permissions:
+  actions: read
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Report relevant test failures
+        run: |
+          for id in 149492025123 149492025167 149492025377 149492025502 149492025511; do
+            gh api "repos/$GH_REPO/actions/jobs/$id/logs" > "job-$id.txt"
+            detail="$(sed -E 's/^[^ ]+ //' "job-$id.txt" | grep -E 'Traceback|File ".+desktop_e2e|Error:|Message:|FAILED|Assertion' | tail -n 15 | cut -c1-800)"
+            detail="${detail//%/%25}"
+            detail="${detail//$'\n'/%0A}"
+            echo "::notice title=Browser job $id::$detail"
+          done
