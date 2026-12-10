@@ -386,7 +386,7 @@ class SetupWindow:
         self.prompt_value = tk.StringVar()
         self.repeated_password = tk.StringVar()
         self.uninstall_confirmed = False
-        root.title('PlexConfigControl 1.6.7 TrueNAS Scale Preview 9')
+        root.title('PlexConfigControl 1.6.7 TrueNAS Scale Preview 10')
         root.geometry('660x530')
         root.minsize(620, 500)
         style = ttk.Style(root)

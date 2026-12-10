@@ -237,4 +237,4 @@ Nie można potwierdzić datasetu folderu kopii lub Logs.	Cannot verify the ZFS d
 Dataset folderu kopii jest tylko do odczytu.	The backup dataset is read-only.
 Folder kopii lub Logs nie pozwala na zapis.	The backup folder or Logs does not allow writes.
 Nie udało się sprawdzić dostępu panelu do folderu kopii.	Could not verify panel access to the backup folder.
-Panel PCC (UID 568) nie ma dostępu do odczytu lub przeszukiwania folderu kopii.	The PCC panel (UID 568) cannot read or traverse the backup folder.
+Panel PCC (UID/GID 568:568) nie może otworzyć lub odczytać folderu kopii.	The PCC panel (UID/GID 568:568) could not open or list the backup folder.
