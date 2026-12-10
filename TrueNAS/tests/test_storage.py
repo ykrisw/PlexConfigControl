@@ -186,7 +186,7 @@ class StorageTests(unittest.TestCase):
 
 class DestinationReuseTests(unittest.TestCase):
     def test_existing_archive_and_log_remain_untouched(self):
-        from plexconfigcontrol.storage import reuse_destination, verify_destination
+        from plexconfigcontrol.storage import UnsafeDestination, reuse_destination, verify_destination
         with tempfile.TemporaryDirectory() as temp:
             parent = Path(temp)
             root = parent/'Plex Config'
@@ -205,5 +205,5 @@ class DestinationReuseTests(unittest.TestCase):
             self.assertEqual(before, [(path.stat().st_ino,path.stat().st_mode,path.stat().st_uid,path.stat().st_mtime_ns) for path in paths])
             logs.rename(root/'original-logs')
             logs.symlink_to(root/'original-logs',target_is_directory=True)
-            with self.assertRaises(OSError):
+            with self.assertRaisesRegex(UnsafeDestination, 'Logs'):
                 reuse_destination(parent,folder_name=root.name)

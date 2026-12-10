@@ -1,0 +1,104 @@
+name: PlexConfigControl 1.6.7 TrueNAS Scale Preview 9
+on:
+  push:
+    branches: [qualification/truenas-1.6.7-preview9]
+  workflow_dispatch:
+defaults:
+  run:
+    working-directory: TrueNAS
+permissions:
+  contents: read
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify desktop archive reuse and actual PCC panel permissions
+        run: |
+          sudo env PYTHONPATH=. python3 -m unittest discover -s tests -p test_archive_reuse.py -v
+          python3 -m unittest discover -s tests -p test_guided_installer.py -v
+      - name: Build a paired x86-64 payload from this commit
+        run: python -m plexconfigcontrol.image_bundle build images "$GITHUB_SHA"
+      - name: Verify offline import without affecting an unrelated Docker project
+        run: PYTHONPATH=. python tests/shared_docker_import.py images
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-image-input
+          path: TrueNAS/images/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+  build:
+    needs: images
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: Windows
+            architecture: "'amd64', 'x86_64'"
+          - os: ubuntu-22.04
+            platform: Linux
+            architecture: "'amd64', 'x86_64'"
+          - os: macos-15
+            platform: macOS
+            architecture: "'arm64', 'aarch64'"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install desktop build dependencies
+        run: python -m pip install -r deploy/desktop/requirements.txt
+      - name: Verify setup protocol and transport
+        run: |
+          python -m unittest discover -s tests -p test_setup_protocol.py
+          python -m unittest discover -s tests -p test_desktop_setup.py
+          python -m unittest discover -s tests -p test_desktop_pty.py
+          python -m unittest discover -s tests -p test_release_metadata.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-image-input
+          path: TrueNAS/images
+      - name: Verify installer target architecture
+        run: python -c "import platform; assert platform.machine().lower() in (${{ matrix.architecture }}), platform.machine()"
+      - name: Build native installer
+        run: python deploy/desktop/build.py dist --images-manifest images/images.json
+      - name: Check graphical wizard on Linux
+        if: matrix.platform == 'Linux'
+        run: xvfb-run -a './dist/PlexConfigControl Setup' --self-test
+      - name: Check graphical wizard on Windows
+        if: matrix.platform == 'Windows'
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath './dist/PlexConfigControl Setup.exe' -ArgumentList '--self-test' -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Desktop self-test failed with $($process.ExitCode)" }
+      - name: Check graphical wizard on macOS
+        if: matrix.platform == 'macOS'
+        run: |
+          './dist/PlexConfigControl Setup.app/Contents/MacOS/PlexConfigControl Setup' --self-test
+      - name: Archive executable permissions
+        shell: bash
+        run: tar -czf '${{ matrix.platform }}.tar.gz' -C dist .
+      - name: Package the independent native installer
+        run: python deploy/desktop/package.py ${{ matrix.platform }}.tar.gz release ${{ matrix.platform }}
+      - name: Verify the installer launched from its ZIP
+        run: python tests/desktop_distribution_e2e.py release/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW9.zip
+      - uses: actions/upload-artifact@v7
+        id: installer
+        with:
+          path: TrueNAS/release/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW9.zip
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+      - name: Verify the published SHA-256
+        env:
+          ARTIFACT_DIGEST: ${{ steps.installer.outputs.artifact-digest }}
+        run: python -c "from os import environ; from pathlib import Path; assert Path('release/SHA256SUMS').read_text().split()[0] == environ['ARTIFACT_DIGEST']"

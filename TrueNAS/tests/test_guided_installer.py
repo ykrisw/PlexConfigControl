@@ -6,6 +6,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -298,6 +299,27 @@ class GuidedInstallerTests(unittest.TestCase):
                 self.assertEqual(install_pl.ask_archive_folder(parent), 'Plex Config 3')
             self.assertIn('[Plex Config 3]', prompt.call_args.args[0])
             self.assertFalse((parent / 'Plex Config 3').exists())
+
+    def test_desktop_default_offers_the_existing_folder_for_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            (parent / 'Plex Config').mkdir()
+            review = Mock()
+            with patch('builtins.input', return_value='') as prompt:
+                self.assertEqual(install_pl.ask_archive_folder(parent, reuse=review), 'Plex Config')
+            self.assertIn('[Plex Config]', prompt.call_args.args[0])
+            review.assert_called_once_with('Plex Config')
+
+    def test_desktop_rejection_reports_the_reason_and_offers_an_alternative(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            (parent / 'Plex Config').mkdir()
+            review = Mock(side_effect=ValueError('Brakuje katalogu Logs poprzedniej instalacji.'))
+            with patch('builtins.input', side_effect=['Plex Config', '']) as prompt, \
+                    patch('sys.stdout', new_callable=StringIO) as output:
+                self.assertEqual(install_pl.ask_archive_folder(parent, reuse=review), 'Plex Config 2')
+            self.assertIn('Brakuje katalogu Logs', output.getvalue())
+            self.assertIn('[Plex Config 2]', prompt.call_args.args[0])
 
     def test_dataset_prompt_accepts_true_nas_dataset_names_and_retries_invalid_paths(self):
         with patch('builtins.input', side_effect=['/home/copied-by-mistake', 'ArchivePool/Family']) as prompt:
