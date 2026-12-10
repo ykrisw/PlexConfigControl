@@ -110,14 +110,22 @@ def reuse_destination(parent, *, forbidden_paths=(), folder_name=DEFAULT_FOLDER)
     """Pin an existing destination and Logs without creating or modifying either."""
     parent, parent_fd = _parent(parent, forbidden_paths, folder_name)
     try:
-        root_fd = os.open(folder_name, FLAGS, dir_fd=parent_fd)
+        try:
+            root_fd = os.open(folder_name, FLAGS, dir_fd=parent_fd)
+        except NotADirectoryError as error:
+            raise UnsafeDestination('Folder kopii musi być katalogiem bez dowiązania symbolicznego.') from error
         try:
             root = _same(parent_fd, folder_name, root_fd)
-            logs_fd = os.open('Logs', FLAGS, dir_fd=root_fd)
+            try:
+                logs_fd = os.open('Logs', FLAGS, dir_fd=root_fd)
+            except FileNotFoundError as error:
+                raise UnsafeDestination('Brakuje katalogu Logs poprzedniej instalacji.') from error
+            except NotADirectoryError as error:
+                raise UnsafeDestination('Logs musi być katalogiem bez dowiązania symbolicznego.') from error
             try:
                 logs = _same(root_fd, 'Logs', logs_fd)
                 if root.st_dev != os.fstat(parent_fd).st_dev or logs.st_dev != root.st_dev:
-                    raise UnsafeDestination('Existing archive or Logs directory crosses a filesystem boundary')
+                    raise UnsafeDestination('Folder kopii i Logs muszą być na tym samym systemie plików co katalog nadrzędny.')
                 _same(parent_fd, folder_name, root_fd)
                 _bound_parent(parent, parent_fd)
                 return Destination(parent/folder_name, parent/folder_name/'Logs',

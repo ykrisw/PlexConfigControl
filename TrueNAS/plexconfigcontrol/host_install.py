@@ -19,8 +19,8 @@ from .catalog_bundle import APP, catalog_files, with_plex_sqlite
 from .deployment import Deployment
 from .installation_storage import create_storage, plan_storage
 from .naming import save_naming
-from .storage import verify_destination
-from .plex_storage import _zfs
+from .storage import DestinationChanged, UnsafeDestination, verify_destination
+from .plex_storage import StorageDiscoveryError, _zfs
 from .plex_runtime import PlexRuntimeError, detect_plex_runtime
 
 
@@ -37,6 +37,10 @@ _READ_METHODS = {'system.version', 'docker.config', 'app.query', 'app.config',
 
 
 class InstallError(RuntimeError):
+    pass
+
+
+class ArchiveReuseError(InstallError):
     pass
 
 
@@ -161,6 +165,7 @@ def form_settings(values, *, panel_image, worker_image, sqlite_version):
         'host_ip': panel['host_ip'], 'host_port': panel['host_port'], 'verifier_file': panel['verifier_file'],
         'archive_parent': backup['archive_parent'], 'folder_name': backup['folder_name'],
         'archive_prefix': backup['archive_prefix'],
+        **({'destination_identity': backup['destination_identity']} if 'destination_identity' in backup else {}),
         'api_url': connection.get('api_url') or f'wss://{api_host}/api/current',
         'api_user': connection['api_user'],
         'api_key_file': connection['api_key_file'], 'api_ca_file': connection['api_ca_file'],
@@ -172,6 +177,45 @@ def require_truenas_version(version):
     match = re.fullmatch(r'TrueNAS-(\d+)\.(\d+)(?:\.(\d+))?', str(version))
     if match is None or tuple(int(part or 0) for part in match.groups()) < (25, 10, 8):
         raise InstallError('Wymagany jest TrueNAS 25.10.8 lub nowszy w wersji stabilnej.')
+
+
+def destination_identity(destination):
+    if destination is None:
+        return None
+    return [destination.device, destination.inode, destination.logs_device, destination.logs_inode]
+
+
+def check_archive_reuse(api, destination, archive_filesystem):
+    # Verify the API mount identity as well as the device/inode checks. The
+    # panel reads a direct bind mount, so test access from that directory as
+    # its unprivileged UID without requiring traversal of host ancestors.
+    try:
+        matches = all(_zfs(api, str(path)) == archive_filesystem for path in (destination.root, destination.logs))
+    except (StorageDiscoveryError, InstallError) as error:
+        raise ArchiveReuseError('Nie można potwierdzić datasetu folderu kopii lub Logs.') from error
+    if not matches:
+        raise ArchiveReuseError('Folder kopii i Logs muszą być na wybranym datasecie ZFS.')
+    if os.statvfs(destination.root).f_flag & os.ST_RDONLY:
+        raise ArchiveReuseError('Dataset folderu kopii jest tylko do odczytu.')
+    if any(not os.access(path, os.W_OK | os.X_OK) for path in (destination.root, destination.logs)):
+        raise ArchiveReuseError('Folder kopii lub Logs nie pozwala na zapis.')
+    try:
+        result = subprocess.run(
+            ['setpriv', f'--reuid={UID}', f'--regid={UID}', '--clear-groups',
+             '/usr/bin/test', '-r', '.', '-a', '-x', '.'],
+            cwd=destination.root, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ArchiveReuseError('Nie udało się sprawdzić dostępu panelu do folderu kopii.') from error
+    if result.returncode != 0:
+        if result.returncode == 1:
+            raise ArchiveReuseError('Panel PCC (UID 568) nie ma dostępu do odczytu lub przeszukiwania folderu kopii.')
+        raise ArchiveReuseError('Nie udało się sprawdzić dostępu panelu do folderu kopii.')
+    try:
+        verified = verify_destination(destination)
+    except (OSError, UnsafeDestination, DestinationChanged) as error:
+        raise ArchiveReuseError('Folder kopii lub Logs zmienił się po sprawdzeniu. Wybierz folder ponownie.') from error
+    if not verified:
+        raise ArchiveReuseError('Folder kopii lub Logs zmienił się po sprawdzeniu. Wybierz folder ponownie.')
 
 
 def _prepare(api, settings, *, provisioned=False, managed_private=False):
@@ -198,12 +242,16 @@ def _prepare(api, settings, *, provisioned=False, managed_private=False):
     archive_dataset, archive_mount = _zfs(api, archive_parent)
     if archive_dataset == apps_dataset or archive_dataset.startswith(apps_dataset + '/'):
         raise InstallError('Choose archive storage outside the managed Apps dataset')
-    storage = plan_storage(api, archive_parent, manual_source=data.pop('manual_source', None),
-                           folder_name=data.pop('folder_name', None), archive_prefix=data.pop('archive_prefix', None),
-                           reuse_existing=managed_private)
-    if storage.existing and any(_zfs(api, str(path)) != (archive_dataset, archive_mount)
-                                for path in (storage.existing.root, storage.existing.logs)):
-        raise InstallError('The existing archive and Logs folders must be on the selected archive dataset')
+    try:
+        storage = plan_storage(api, archive_parent, manual_source=data.pop('manual_source', None),
+                               folder_name=data.pop('folder_name', None), archive_prefix=data.pop('archive_prefix', None),
+                               reuse_existing=managed_private)
+        if 'destination_identity' in data and data.pop('destination_identity') != destination_identity(storage.existing):
+            raise ArchiveReuseError('Folder kopii lub Logs zmienił się po sprawdzeniu. Wybierz folder ponownie.')
+        if storage.existing:
+            check_archive_reuse(api, storage.existing, (archive_dataset, archive_mount))
+    except (UnsafeDestination, DestinationChanged) as error:
+        raise ArchiveReuseError(str(error)) from error
     private_sources = {field: data[field] for field in PRIVATE_FILES}
     if managed_private:
         data.update({field: str(Path(state).with_name('pcc') / filename)
@@ -245,7 +293,12 @@ def prepare_compose(api, settings, expected, *, confirmed=False, managed_private
                          os.O_NOFOLLOW, 0o600, dir_fd=fd)
         os.close(marker)
         os.fsync(fd)
-        destination = create_storage(api, plan)
+        try:
+            destination = create_storage(api, plan)
+        except (FileNotFoundError, UnsafeDestination, DestinationChanged, StorageDiscoveryError) as error:
+            if plan.existing is None:
+                raise
+            raise ArchiveReuseError('Folder kopii lub Logs zmienił się po sprawdzeniu. Wybierz folder ponownie.') from error
         if (str(destination.root) != deployment.archives or not verify_destination(destination)
                 or _zfs(api, deployment.archives) != archive_filesystem
                 or plan.existing and _zfs(api, str(destination.logs)) != archive_filesystem):
@@ -481,6 +534,8 @@ def main(argv=None):
         else:
             print(json.dumps(review, indent=2))
         return 0
+    except ArchiveReuseError as error:
+        print(f'ERROR: {error}', file=sys.stderr)
     except (InstallError, PlexRuntimeError) as error:
         print(str(error), file=sys.stderr)
     except Exception:

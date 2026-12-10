@@ -106,9 +106,9 @@ def prompt_feedback(event):
         return ''
     last = lines[-1].strip()
     prefixes = ('Hasło nie może', 'Hasło musi mieć', 'Hasła się różnią.', 'Hasło jest za długie.',
-                'Wpisz poprawną nazwę folderu,', 'Podaj poprawny adres IPv4',
+                'Wpisz poprawną nazwę folderu,', 'Nie można użyć folderu kopii:', 'Podaj poprawny adres IPv4',
                 'The password must', 'The passwords do not match.',
-                'The password is too long.', 'Enter a valid folder name',
+                'The password is too long.', 'Enter a valid folder name', 'Cannot reuse the backup folder:',
                 'Enter a valid IPv4')
     if last.startswith(prefixes) or ('Folder ' in last and
             ('już istnieje. Wpisz inną nazwę.' in last or 'already exists. Enter another name.' in last)):
@@ -386,7 +386,7 @@ class SetupWindow:
         self.prompt_value = tk.StringVar()
         self.repeated_password = tk.StringVar()
         self.uninstall_confirmed = False
-        root.title('PlexConfigControl 1.6.7 TrueNAS Scale Preview 8')
+        root.title('PlexConfigControl 1.6.7 TrueNAS Scale Preview 9')
         root.geometry('660x530')
         root.minsize(620, 500)
         style = ttk.Style(root)
