@@ -37,6 +37,13 @@ class DesktopSetupTests(unittest.TestCase):
         self.assertEqual(self.module.image_path(executable, 'darwin'), expected)
         self.assertNotEqual(executable.parents[3] / self.module.IMAGE_ARCHIVE, expected)
 
+    def test_rsa_ssh_negotiation_keeps_sha2_and_excludes_sha1(self):
+        transport = self.module.paramiko.Transport
+        for algorithms in (transport._preferred_keys, transport._preferred_pubkeys):
+            self.assertNotIn('ssh-rsa', algorithms)
+            self.assertIn('rsa-sha2-256', algorithms)
+            self.assertIn('rsa-sha2-512', algorithms)
+
     def test_preflight_rejects_missing_or_tampered_local_files_before_ssh(self):
         for filename in ('image', 'en', 'pl', 'manifest'):
             for missing in (True, False):
