@@ -79,7 +79,7 @@ def confirm_uninstall(summary):
     if not _enabled:
         return input('Wpisz tak, aby usunąć PCC / Type yes to remove PCC: ').strip().lower() in ('yes', 'tak')
     emit('prompt', input_kind='uninstall', confirmation='yes', secret=False, choices=[], context='', inventory=summary,
-         message='Usunąć aplikację i należące do niej zasoby PCC? Dane Plex, archiwa, logi i migawki zostaną zachowane.',
-         message_en='Remove PCC and its owned resources? Plex data, archives, logs and snapshots will be preserved.')
+         message='Usunąć PCC i jego zasoby? Dane Plexa, archiwa i logi użytkownika zostaną zachowane.',
+         message_en='Remove PCC and its resources? Plex data, archives and user logs will be preserved.')
     reply = json.loads(sys.stdin.readline())
     return isinstance(reply, dict) and reply.get('answer') == 'yes'

@@ -73,7 +73,7 @@ def query_one(client, kind, field, value):
 
 
 def command(*args):
-    return subprocess.check_output(args, text=True, timeout=60).strip()
+    return subprocess.check_output(args, text=True, stderr=subprocess.PIPE, timeout=60).strip()
 
 
 def pool_identity(api):

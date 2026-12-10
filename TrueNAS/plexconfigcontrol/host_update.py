@@ -1,4 +1,5 @@
 """Replace only the images of the full TrueNAS custom app."""
+from contextlib import closing
 import copy
 import json
 import os
@@ -71,7 +72,7 @@ def _ensure_idle():
         path = STATE / filename
         if not stat.S_ISREG(path.lstat().st_mode):
             raise InstallError('Nie można sprawdzić stanu operacji PlexConfigControl.')
-        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
             rows.append(db.execute(query).fetchone())
     operation = json.loads(rows[0][0])
     if (operation['phase'] not in ('IDLE', 'SUCCESS', 'FAILED') or operation['snapshot_id']
@@ -84,7 +85,7 @@ def _ensure_repair_state():
                            ('execution.sqlite3','SELECT state FROM requests')):
         path=STATE/filename
         if not stat.S_ISREG(path.lstat().st_mode):raise InstallError('Application operation records require review')
-        with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True) as db:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
             rows=db.execute(query).fetchall()
         if filename.startswith('operations'):
             if len(rows)!=1:raise InstallError('Application operation record is missing')

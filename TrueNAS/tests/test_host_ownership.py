@@ -1,8 +1,11 @@
+from contextlib import closing
+import gc
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tarfile
 import tempfile
@@ -13,9 +16,35 @@ from plexconfigcontrol import APP_VERSION
 from plexconfigcontrol.host_install import InstallError, LocalMiddleware
 from plexconfigcontrol.host_ownership import Ownership, fingerprint, maintenance_lock
 from plexconfigcontrol.host_uninstall import (confirm_app_absent, identity_snapshot, remove_identity,
-                                             remove_images, remove_owned_app, verify_dataset_users)
+                                             operation_state, remove_images, remove_owned_app,
+                                             verify_dataset_users, verify_mounts)
+from plexconfigcontrol.host_uninstall_snapshots import obsolete_snapshots, remove_obsolete_snapshot
+from plexconfigcontrol.host_update import _ensure_idle
 from plexconfigcontrol.locking import operation_lock
 from plexconfigcontrol.image_bundle import REPOSITORIES, digest, verify_payload
+
+
+def write_operation_databases(state, *, phase='IDLE', outstanding=None, proof=None):
+    with closing(sqlite3.connect(state / 'operations.sqlite3')) as db, db:
+        db.execute('CREATE TABLE operation (id, payload)')
+        db.execute('INSERT INTO operation VALUES (1, ?)', (json.dumps({'phase': phase, 'snapshot_id': outstanding}),))
+        db.execute('CREATE TABLE snapshot_creation (id, snapshot, txg)')
+        if proof:
+            db.execute('INSERT INTO snapshot_creation VALUES (1, ?, ?)', proof)
+    with closing(sqlite3.connect(state / 'execution.sqlite3')) as db, db:
+        db.execute('CREATE TABLE requests (state)')
+
+
+def open_state_files(state):
+    paths = []
+    for descriptor in Path('/proc/self/fd').iterdir():
+        try:
+            path = Path(os.readlink(descriptor))
+        except FileNotFoundError:
+            continue
+        if path.is_absolute() and path.is_relative_to(state):
+            paths.append(path)
+    return paths
 
 
 class OwnedRows:
@@ -55,11 +84,88 @@ class OwnedRows:
 
 class UninstallMiddlewareTests(unittest.TestCase):
     def test_midclt_boolean_results(self):
-        for stdout, expected in [('True\n', True), ('true\n', True), ('False\n', False)]:
-            with self.subTest(stdout=stdout):
-                runner = Mock(return_value=subprocess.CompletedProcess([], 0, stdout, ''))
-                self.assertIs(LocalMiddleware(runner)._call('app.delete', ('plexconfigcontrol',), job=True),
-                              expected)
+        for method in ('app.stop', 'app.delete'):
+            for stdout, expected in [('True\n', True), ('true\n', True), ('False\n', False)]:
+                with self.subTest(method=method, stdout=stdout):
+                    runner = Mock(return_value=subprocess.CompletedProcess([], 0, stdout, ''))
+                    self.assertIs(LocalMiddleware(runner)._call(method, ('plexconfigcontrol',), job=True),
+                                  expected)
+
+    def test_midclt_failure_reports_status_without_dumping_response(self):
+        runner = Mock(side_effect=subprocess.CalledProcessError(3, ['midclt'], stderr='sample secret'))
+        with self.assertRaisesRegex(InstallError, r'app.delete \(midclt exit 3\)\.$') as error:
+            LocalMiddleware(runner)._call('app.delete', ('plexconfigcontrol',), job=True)
+        self.assertNotIn('sample secret', str(error.exception))
+
+    def test_idle_check_closes_both_sqlite_files_without_garbage_collection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory).resolve()
+            write_operation_databases(state)
+            previous = gc.isenabled()
+            gc.disable()
+            self.addCleanup(gc.enable if previous else gc.disable)
+            with patch('plexconfigcontrol.host_update.STATE', state):
+                _ensure_idle()
+            self.assertEqual(open_state_files(state), [])
+
+    def test_recovery_state_blocks_uninstall(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory).resolve()
+            write_operation_databases(state, phase='RECOVERY_REQUIRED', outstanding='tank/plex@pcc')
+            with patch('plexconfigcontrol.host_update.STATE', state):
+                with self.assertRaisesRegex(InstallError, 'odzyskiwanie'):
+                    _ensure_idle()
+
+    def test_obsolete_snapshot_requires_exact_id_and_txg_and_preserves_other_snapshots(self):
+        name = 'tank/plex@pcc-backup-' + 'a' * 32
+        owned = {'id': name, 'createtxg': '123'}
+        user = {'id': 'tank/plex@pcc-user-managed', 'createtxg': '456'}
+        client = Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory).resolve()
+            write_operation_databases(state, proof=(name, '123'))
+            client.call.return_value = [owned, user]
+            self.assertEqual(obsolete_snapshots(Mock(), client, state, 'tank/plex'), {name: '123'})
+            client.call.return_value = [dict(owned, createtxg='124'), user]
+            with self.assertRaisesRegex(InstallError, 'weryfikacji administratora'):
+                obsolete_snapshots(Mock(), client, state, 'tank/plex')
+            client.reset_mock()
+            client.call.side_effect = [[owned], True, [], []]
+            remove_obsolete_snapshot(client, name, '123')
+            remove_obsolete_snapshot(client, name, '123')
+            deletes = [call.args for call in client.call.call_args_list if call.args[0].endswith('.delete')]
+            self.assertEqual(deletes, [('pool.snapshot.delete', name, {'defer': False, 'recursive': False})])
+
+    def test_mount_inventory_rejects_nested_or_reused_pcc_mounts(self):
+        name = 'tank/ix-apps/app_mounts/plexconfigcontrol'
+        root = '/mnt/.ix-apps/app_mounts/plexconfigcontrol'
+        mount = f'23 20 0:25 / {root}/state rw - zfs {name}/state rw'
+        with patch.object(Path, 'read_text', return_value=mount):
+            verify_mounts({name + '/state': '123'})
+        for extra in (f'24 23 0:26 / {root}/state/foreign rw - tmpfs tmpfs rw',
+                      f'24 23 0:25 / /mnt/foreign rw - zfs {name}/state rw'):
+            with patch.object(Path, 'read_text', return_value=mount + '\n' + extra):
+                with self.assertRaisesRegex(InstallError, 'podmontowań'):
+                    verify_mounts({name + '/state': '123'})
+
+    def test_legacy_unmounted_state_mounts_only_the_recorded_guid_and_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'pcc'
+            state = root / 'state'
+            name = 'tank/ix-apps/app_mounts/plexconfigcontrol/state'
+            journal = Mock(dataset='tank/ix-apps', record={})
+            with patch('plexconfigcontrol.host_uninstall.STATE', root), \
+                    patch('plexconfigcontrol.host_uninstall._zfs', return_value=(name, str(state))), \
+                    patch('plexconfigcontrol.host_uninstall.command') as command:
+                command.return_value = f'456\t{state}\tno'
+                with self.assertRaisesRegex(InstallError, 'punktu montowania'):
+                    operation_state(Mock(), journal, {name: '123'})
+                command.assert_called_once_with('zfs', 'list', '-Hp', '-o', 'guid,mountpoint,mounted', name)
+                command.side_effect = [f'123\t{state}\tno', None]
+                with patch('plexconfigcontrol.host_uninstall.zfs_change',
+                           side_effect=lambda *_: state.mkdir(parents=True)) as change:
+                    self.assertEqual(operation_state(Mock(), journal, {name: '123'}), state)
+                    change.assert_called_once_with('mount', name)
 
     def test_absence_requires_empty_inventory_no_active_job_and_no_app_config(self):
         api = Mock()
@@ -204,7 +310,7 @@ class OwnershipTests(unittest.TestCase):
             return initial_call(method, *args)
 
         api = Mock()
-        api.call.return_value = {'services': {}}
+        api.call.return_value = {'services': {'worker': {'command': ['--dataset', 'tank/plex']}}}
         current_app = app
         fail_state_removal = True
 
@@ -228,7 +334,7 @@ class OwnershipTests(unittest.TestCase):
                 with operation_lock(mount):
                     pass  # The uninstaller must release open ZFS state handles first.
             if name == dataset and fail_state_removal:
-                raise subprocess.CalledProcessError(1, args)
+                raise subprocess.CalledProcessError(1, args, stderr='cannot unmount: pool or dataset is busy\n')
             events.append(name)
             del datasets[name]
             if name == dataset:
@@ -247,15 +353,17 @@ class OwnershipTests(unittest.TestCase):
                 patch(module + '_details', return_value=(self.parent / 'update.json', None)), \
                 patch(module + 'command', side_effect=zfs), \
                 patch(module + 'verify_dataset_users'), \
+                patch(module + 'obsolete_snapshots', return_value={}), \
                 patch(module + 'docker_project', return_value=([], [], [])), \
                 patch(module + 'confirm_uninstall', return_value=True), \
                 patch.object(self.client, 'call', side_effect=identity_call):
-            with self.assertRaisesRegex(InstallError, 'Nie usunięto datasetu'):
+            with self.assertRaisesRegex(InstallError, 'pool or dataset is busy'):
                 remove_owned_app(api, self.client, self.journal)
             self.assertTrue(self.journal.path.exists())
             self.assertEqual(set(datasets), {prefix, dataset})
             resumed = Ownership(self.parent, 'test-nas', 'source/ix-apps')
             resumed.read()
+            self.assertIn('pool or dataset is busy', resumed.record['uninstall_error'])
             fail_state_removal = False
             remove_owned_app(api, self.client, resumed)
         self.assertEqual(events, ['stop', 'api_key.delete', 'app.delete', private, dataset, prefix])

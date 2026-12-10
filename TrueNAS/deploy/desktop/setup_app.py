@@ -34,7 +34,7 @@ STAGES = {
     'CHECK_RUNTIME': ('Checking Plex compatibility', 'Sprawdzanie zgodności z Plexem'),
     'REGISTER_APP': ('Installing in TrueNAS Apps', 'Instalowanie w TrueNAS Apps'),
     'UNINSTALL_CHECK': ('Checking PCC resource ownership', 'Sprawdzanie własności zasobów PCC'),
-    'UNINSTALL_CONFIRM': ('Confirm complete removal', 'Potwierdź całkowitą deinstalację'),
+    'UNINSTALL_CONFIRM': ('Confirm complete uninstall', 'Potwierdź całkowitą deinstalację'),
     'UNINSTALL_REMOVE': ('Stopping PCC and removing its app resources', 'Zatrzymywanie PCC i usuwanie zasobów aplikacji'),
     'UNINSTALL_CLEANUP': ('Removing remaining PCC resources', 'Usuwanie pozostałych zasobów PCC'),
     'VERIFY_APP': ('Waiting for the application to be ready', 'Sprawdzanie gotowości aplikacji'),
@@ -386,7 +386,7 @@ class SetupWindow:
         self.prompt_value = tk.StringVar()
         self.repeated_password = tk.StringVar()
         self.uninstall_confirmed = False
-        root.title('PlexConfigControl 1.6.7 TrueNAS Scale Preview 7')
+        root.title('PlexConfigControl 1.6.7 TrueNAS Scale Preview 8')
         root.geometry('660x530')
         root.minsize(620, 500)
         style = ttk.Style(root)
@@ -506,8 +506,8 @@ class SetupWindow:
         elif kind == 'uninstalled':
             self.finish()
             self.stage.config(text=self.tx('PlexConfigControl was removed.', 'PlexConfigControl został usunięty.'))
-            self.note.config(text=self.tx('Plex data, archives, logs and snapshots were preserved.',
-                                         'Dane Plex, archiwa, logi i snapshoty zostały zachowane.'))
+            self.note.config(text=self.tx('Plex data, archives and user logs were preserved.',
+                                         'Dane Plexa, archiwa i logi użytkownika zostały zachowane.'))
             self.primary.config(text=self.tx('Connect', 'Połącz'), state='normal', command=self.start)
         elif kind == 'complete':
             self.finish()
