@@ -1,7 +1,7 @@
-name: PlexConfigControl 1.6.7 TrueNAS Scale Preview 6
+name: PlexConfigControl 1.6.7 TrueNAS Scale Preview 7
 on:
   push:
-    branches: [qualification/1.6.7-final-polish]
+    branches: [qualification/1.6.7-final-polish, qualification/truenas-1.6.7-preview7]
   workflow_dispatch:
 defaults:
   run:
@@ -30,7 +30,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   backup-layout:
-    if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'rename-only:') && !startsWith(github.event.head_commit.message, 'publish-only:') && !startsWith(github.event.head_commit.message, 'qnap-only:'))
+    if: github.ref_name != 'qualification/truenas-1.6.7-preview7' && (github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'rename-only:') && !startsWith(github.event.head_commit.message, 'publish-only:') && !startsWith(github.event.head_commit.message, 'qnap-only:')))
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     strategy:
@@ -73,6 +73,7 @@ jobs:
           path: TrueNAS/dist/browser-screenshots/
           retention-days: 7
   safari:
+    if: github.ref_name != 'qualification/truenas-1.6.7-preview7'
     runs-on: macos-26
     timeout-minutes: 15
     env:
@@ -115,10 +116,13 @@ jobs:
         include:
           - os: windows-latest
             platform: Windows
+            architecture: "'amd64', 'x86_64'"
           - os: ubuntu-22.04
             platform: Linux
+            architecture: "'amd64', 'x86_64'"
           - os: macos-15
             platform: macOS
+            architecture: "'arm64', 'aarch64'"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -140,6 +144,8 @@ jobs:
         with:
           name: preview-image-input
           path: TrueNAS/images
+      - name: Verify installer target architecture
+        run: python -c "import platform; assert platform.machine().lower() in (${{ matrix.architecture }}), platform.machine()"
       - name: Build native installer
         run: python deploy/desktop/build.py dist --images-manifest images/images.json
       - name: Check graphical wizard on Linux
@@ -166,6 +172,10 @@ jobs:
           retention-days: 14
   package:
     needs: [build, backup-layout]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+      (needs.backup-layout.result == 'success' ||
+       (github.ref_name == 'qualification/truenas-1.6.7-preview7' && needs.backup-layout.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -183,7 +193,7 @@ jobs:
         run: python deploy/desktop/package.py artifacts/${{ matrix.platform }}.tar.gz release ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4
         with:
-          name: truenas-167-preview6-input-${{ matrix.platform }}
+          name: truenas-167-preview7-input-${{ matrix.platform }}
           path: TrueNAS/release/*
           compression-level: 0
           retention-days: 7
@@ -208,14 +218,14 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: truenas-167-preview6-input-${{ matrix.platform }}
+          name: truenas-167-preview7-input-${{ matrix.platform }}
           path: TrueNAS/download
       - name: Launch the independent installer from its downloaded ZIP
-        run: python tests/desktop_distribution_e2e.py download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW6.zip
+        run: python tests/desktop_distribution_e2e.py download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW7.zip
       - uses: actions/upload-artifact@v7
         id: installer
         with:
-          path: TrueNAS/download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW6.zip
+          path: TrueNAS/download/PlexConfigControl_TrueNAS_v1.6.7_${{ matrix.platform }}_PREVIEW7.zip
           archive: false
           retention-days: 30
           if-no-files-found: error

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def filename(platform, *, preview=True):
-    suffix = '_PREVIEW6' if preview else ''
+    suffix = '_PREVIEW7' if preview else ''
     return f'PlexConfigControl_TrueNAS_v1.6.7_{platform}{suffix}.zip'
 
 

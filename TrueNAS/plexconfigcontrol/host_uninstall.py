@@ -6,8 +6,9 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 
-from .host_install import APP, InstallError
+from .host_install import APP, APPS_MOUNT, InstallError
 from .host_ownership import (LABEL, ORDER, PRIVATE_FILES, STATE, Ownership, app_datasets,
                              command, fingerprint, maintenance_lock, query_one, sync)
 from .host_update import _details, _ensure_idle, _ensure_no_app_job
@@ -17,6 +18,7 @@ from .plex_storage import _zfs
 from .setup_protocol import confirm_uninstall, emit
 
 PROJECT = 'ix-' + APP
+APP_CONFIG = Path(APPS_MOUNT) / 'app_configs' / APP
 
 
 def compose_identity(compose, instance):
@@ -29,9 +31,18 @@ def compose_identity(compose, instance):
 
 def app_status(api):
     rows = api.call('app.query', [['name', '=', APP]], {'select': ['name', 'custom_app', 'state']})
-    if len(rows) > 1 or any(row['name'] != APP for row in rows):
+    if not isinstance(rows, list) or len(rows) > 1 or any(row['name'] != APP for row in rows):
         raise InstallError('PCC Apps inventory is uncertain')
     return rows[0] if rows else None
+
+
+def confirm_app_absent(api):
+    _ensure_no_app_job(api)
+    if app_status(api):
+        raise InstallError('TrueNAS nadal widzi aplikację PCC. Sprawdź Apps i ponów deinstalację.')
+    # Middleware drops app metadata before removing the installed configuration.
+    if os.path.lexists(APP_CONFIG):
+        raise InstallError('Pozostała konfiguracja aplikacji PCC. Wymagana jest kontrola administratora.')
 
 
 def docker_project(compose, instance):
@@ -119,8 +130,9 @@ def remove_images(record):
         if image is None:
             continue
         tags = set(image.get('RepoTags') or [])
-        if (image['Id'] != identity or docker('ps', '-aq', '--filter', 'ancestor=' + reference)
-                or tags - set(record['images'])):
+        if (image['Id'] != identity or docker('ps', '-aq', '--filter', 'ancestor=' + identity)
+                or image.get('RepoDigests')
+                or any(record['images'].get(tag) != identity for tag in tags)):
             raise InstallError(f'PCC image is shared or has changed: {reference}')
         docker('image', 'rm', reference)
         if inspect(reference) is not None:
@@ -182,6 +194,7 @@ def remove_owned_app(api, client, journal):
     services = compose['services'] if compose else record.get('uninstall_services', [])
     residual_project = {'services': dict.fromkeys(services), 'volumes': dict.fromkeys(record.get('volumes', []))}
     if not app:
+        confirm_app_absent(api)
         docker_project(residual_project, journal.instance)
     if app and datasets != record['datasets']:
         raise InstallError('PCC dataset inventory changed')
@@ -233,9 +246,12 @@ def remove_owned_app(api, client, journal):
                 raise InstallError('PCC dataset inventory changed before removal')
             # TrueNAS 27 removed force_remove_ix_volumes. TrueNAS 25.10
             # defaults it to false, so both releases accept this payload.
-            api._call('app.delete', (APP, {'remove_ix_volumes': False, 'remove_images': False}), job=True)
-        if app_status(api):
-            raise InstallError('TrueNAS did not confirm the app removal')
+            try:
+                api._call('app.delete', (APP, {'remove_ix_volumes': False, 'remove_images': False}), job=True)
+            except InstallError:
+                # A lost response may follow a completed delete. Never submit it twice here.
+                pass
+        confirm_app_absent(api)
         containers, networks, volumes = docker_project(residual_project, journal.instance)
         if containers:
             for identifier in containers:
@@ -249,15 +265,29 @@ def remove_owned_app(api, client, journal):
             docker('volume', 'rm', name)
         for name in networks:
             docker('network', 'rm', name)
-        for name in sorted(datasets, key=lambda name: (-name.count('/'), name)):
-            if app_datasets(api, journal.dataset).get(name) != record['datasets'][name]:
-                raise InstallError('Dataset changed during cleanup')
-            # Non-recursive destruction refuses snapshots created after the preflight.
-            api._call('pool.dataset.delete', (name, {'recursive': False, 'force': False}))
-    if app_status(api) or app_datasets(api, journal.dataset):
-        raise InstallError('TrueNAS did not confirm removal of the app and its datasets')
     if any(docker_project(residual_project, journal.instance)):
         raise InstallError('Docker still reports resources in the PCC project')
+    # Release the lock and its open directory descriptor before ZFS unmounts state.
+    # The host maintenance lock remains held and the app and workers are absent.
+    for name in sorted(datasets, key=lambda name: (-name.count('/'), name)):
+        confirm_app_absent(api)
+        remaining = app_datasets(api, journal.dataset)
+        if any(datasets.get(candidate) != guid for candidate, guid in remaining.items()):
+            raise InstallError('Dataset changed during cleanup')
+        if name not in remaining:
+            continue
+        # pool.dataset.delete can reject internal ix-apps paths and remove
+        # attachments. A plain ZFS destroy refuses snapshots, children and busy mounts.
+        try:
+            command('zfs', 'destroy', name)
+        except (OSError, subprocess.SubprocessError):
+            raise InstallError('Nie usunięto datasetu PCC. Sprawdź migawki i użycie datasetu.') from None
+    confirm_app_absent(api)
+    if app_datasets(api, journal.dataset):
+        raise InstallError('TrueNAS did not confirm removal of the PCC datasets')
+    if os.path.lexists(STATE) and (
+            STATE.resolve() != STATE or not STATE.is_dir() or any(STATE.iterdir())):
+        raise InstallError('W katalogu montowania PCC pozostały dane. Wymagana jest kontrola administratora.')
     record['stage'] = 'app_removed'
     journal.save()
     emit('stage', code='UNINSTALL_CLEANUP')

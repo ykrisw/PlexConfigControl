@@ -3,15 +3,18 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 from plexconfigcontrol import APP_VERSION
-from plexconfigcontrol.host_install import InstallError
+from plexconfigcontrol.host_install import InstallError, LocalMiddleware
 from plexconfigcontrol.host_ownership import Ownership, fingerprint, maintenance_lock
-from plexconfigcontrol.host_uninstall import identity_snapshot, remove_identity, remove_owned_app
+from plexconfigcontrol.host_uninstall import (confirm_app_absent, identity_snapshot, remove_identity,
+                                             remove_images, remove_owned_app)
+from plexconfigcontrol.locking import operation_lock
 from plexconfigcontrol.image_bundle import REPOSITORIES, digest, verify_payload
 
 
@@ -48,6 +51,55 @@ class OwnedRows:
                 raise ConnectionError('lost response')
             return True
         raise AssertionError(method)
+
+
+class UninstallMiddlewareTests(unittest.TestCase):
+    def test_midclt_boolean_results(self):
+        for stdout, expected in [('True\n', True), ('true\n', True), ('False\n', False)]:
+            with self.subTest(stdout=stdout):
+                runner = Mock(return_value=subprocess.CompletedProcess([], 0, stdout, ''))
+                self.assertIs(LocalMiddleware(runner)._call('app.delete', ('plexconfigcontrol',), job=True),
+                              expected)
+
+    def test_absence_requires_empty_inventory_no_active_job_and_no_app_config(self):
+        api = Mock()
+        api.call.side_effect = lambda method, *args: jobs if method == 'core.get_jobs' else inventory
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'plexconfigcontrol'
+            with patch('plexconfigcontrol.host_uninstall.APP_CONFIG', config):
+                jobs, inventory = [], None
+                with self.assertRaisesRegex(InstallError, 'inventory'):
+                    confirm_app_absent(api)
+                jobs, inventory = [{'arguments': ['plexconfigcontrol']}], []
+                with self.assertRaisesRegex(InstallError, 'nadal wykonuje'):
+                    confirm_app_absent(api)
+                jobs = []
+                config.mkdir()
+                with self.assertRaisesRegex(InstallError, 'Pozostała konfiguracja'):
+                    confirm_app_absent(api)
+                config.rmdir()
+                confirm_app_absent(api)
+
+    def test_image_removal_uses_only_recorded_tag_and_preserves_foreign_use(self):
+        module = 'plexconfigcontrol.host_uninstall.'
+        tag = 'plexconfigcontrol:pcc-' + '1' * 32
+        identity = 'sha256:' + '2' * 64
+        owned = {'Id': identity, 'RepoTags': [tag]}
+        record = {'images': {tag: identity}}
+        for image, users in [(dict(owned, RepoTags=[tag, 'foreign:v1']), ''),
+                             (dict(owned, RepoDigests=['foreign@' + identity]), ''),
+                             (dict(owned, Id='sha256:' + '3' * 64), ''),
+                             (owned, 'foreign-container')]:
+            with self.subTest(image=image, users=users), \
+                    patch(module + 'inspect', return_value=image), \
+                    patch(module + 'docker', return_value=users) as docker_call:
+                with self.assertRaisesRegex(InstallError, 'shared or has changed'):
+                    remove_images(record)
+                self.assertNotIn('rm', [arg for call in docker_call.call_args_list for arg in call.args])
+        with patch(module + 'inspect', side_effect=[owned, None]), \
+                patch(module + 'docker', return_value='') as docker_call:
+            remove_images(record)
+        self.assertEqual(docker_call.call_args.args, ('image', 'rm', tag))
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'root permissions are used by the host journal')
@@ -124,13 +176,16 @@ class OwnershipTests(unittest.TestCase):
         self.assertFalse(self.journal.directory.exists())
         self.assertFalse(self.client.rows)
 
-    def test_stops_then_revokes_and_uses_nonrecursive_dataset_deletion(self):
+    def test_lost_app_delete_response_and_resume_after_partial_dataset_removal(self):
         module = 'plexconfigcontrol.host_uninstall.'
-        mount = self.parent / 'state'
-        mount.mkdir()
-        dataset = 'source/ix-apps/app_mounts/plexconfigcontrol/state'
+        root = self.parent / 'app-mount'
+        mount = root / 'state'
+        mount.mkdir(parents=True)
+        prefix = 'source/ix-apps/app_mounts/plexconfigcontrol'
+        dataset, private = prefix + '/state', prefix + '/pcc'
+        datasets = {prefix: '344', dataset: '345', private: '346'}
         app = {'name': 'plexconfigcontrol', 'custom_app': True, 'state': 'RUNNING'}
-        self.journal.record.update(app='compose-proof', datasets={dataset: '345'})
+        self.journal.record.update(app='compose-proof', datasets=datasets.copy())
         self.journal.save()
         events = []
         initial_call = self.client.call
@@ -142,24 +197,60 @@ class OwnershipTests(unittest.TestCase):
 
         api = Mock()
         api.call.return_value = {'services': {}}
-        api.stop.side_effect = lambda: events.append('stop')
-        api._call.side_effect = lambda method, *args, **kwargs: events.append(method)
-        status = [app, app, dict(app, state='STOPPED'), None, None]
-        with patch(module + 'STATE', self.parent), \
+        current_app = app
+        fail_state_removal = True
+
+        def stop():
+            nonlocal current_app
+            events.append('stop')
+            current_app = dict(app, state='STOPPED')
+
+        def delete(method, *args, **kwargs):
+            nonlocal current_app
+            events.append(method)
+            current_app = None
+            raise InstallError('TrueNAS did not confirm app.delete')
+
+        def zfs(*args):
+            if args[:2] == ('zfs', 'list'):
+                return ''
+            self.assertEqual(args[:2], ('zfs', 'destroy'))
+            name, = args[2:]
+            if mount.exists():
+                with operation_lock(mount):
+                    pass  # The uninstaller must release open ZFS state handles first.
+            if name == dataset and fail_state_removal:
+                raise subprocess.CalledProcessError(1, args)
+            events.append(name)
+            del datasets[name]
+            if name == dataset:
+                (mount / 'operation.lock').unlink()
+                mount.rmdir()
+
+        api.stop.side_effect = stop
+        api._call.side_effect = delete
+        with patch(module + 'STATE', root), \
+                patch(module + 'APP_CONFIG', self.parent / 'app-config'), \
                 patch(module + '_zfs', return_value=(dataset, str(mount))), \
-                patch(module + 'app_status', side_effect=status), \
-                patch(module + 'app_datasets', side_effect=[{dataset: '345'}] * 3 + [{}]), \
+                patch(module + 'app_status', side_effect=lambda api: current_app), \
+                patch(module + 'app_datasets', side_effect=lambda *args: datasets.copy()), \
                 patch(module + '_ensure_no_app_job'), patch(module + '_ensure_idle'), \
                 patch(module + 'compose_identity', return_value='compose-proof'), \
                 patch(module + '_details', return_value=(self.parent / 'update.json', None)), \
-                patch(module + 'command', return_value=''), \
+                patch(module + 'command', side_effect=zfs), \
                 patch(module + 'docker_project', return_value=([], [], [])), \
                 patch(module + 'confirm_uninstall', return_value=True), \
                 patch.object(self.client, 'call', side_effect=identity_call):
-            remove_owned_app(api, self.client, self.journal)
-        self.assertEqual(events, ['stop', 'api_key.delete', 'app.delete', 'pool.dataset.delete'])
-        api._call.assert_any_call('app.delete', ('plexconfigcontrol', {'remove_ix_volumes': False, 'remove_images': False}), job=True)
-        api._call.assert_any_call('pool.dataset.delete', (dataset, {'recursive': False, 'force': False}))
+            with self.assertRaisesRegex(InstallError, 'Nie usunięto datasetu'):
+                remove_owned_app(api, self.client, self.journal)
+            self.assertTrue(self.journal.path.exists())
+            self.assertEqual(set(datasets), {prefix, dataset})
+            resumed = Ownership(self.parent, 'test-nas', 'source/ix-apps')
+            resumed.read()
+            fail_state_removal = False
+            remove_owned_app(api, self.client, resumed)
+        self.assertEqual(events, ['stop', 'api_key.delete', 'app.delete', private, dataset, prefix])
+        api._call.assert_called_once_with('app.delete', ('plexconfigcontrol', {'remove_ix_volumes': False, 'remove_images': False}), job=True)
         self.assertFalse(self.journal.directory.exists())
 
     def test_retry_removes_only_the_verified_residual_container_without_force(self):
@@ -169,7 +260,7 @@ class OwnershipTests(unittest.TestCase):
         api = Mock()
         orphan = 'a'*64
         inventory = [([orphan], [], []), ([orphan], [], []), ([], [], []), ([], [], [])]
-        with patch(module + 'STATE', self.parent), \
+        with patch(module + 'STATE', self.parent / 'app-mount'), \
                 patch(module + 'app_status', return_value=None), \
                 patch(module + 'app_datasets', return_value={}), \
                 patch(module + '_ensure_no_app_job'), \
