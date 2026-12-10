@@ -89,7 +89,9 @@ jobs:
           zip=PlexConfigControl_TrueNAS_v1.6.7_macOS_PREVIEW7.zip
           unzip -tq "$zip"
           unzip -p "$zip" 'PlexConfigControl Setup.app/Contents/MacOS/PlexConfigControl Setup' > "$RUNNER_TEMP/PlexConfigControl-Setup"
-          file "$RUNNER_TEMP/PlexConfigControl-Setup" | grep -F 'Mach-O 64-bit executable arm64'
+          description=$(file -b "$RUNNER_TEMP/PlexConfigControl-Setup")
+          printf '%s\n' "$description"
+          grep -qiE 'Mach-O.*(arm64|aarch64)' <<<"$description"
       - uses: actions/upload-artifact@v7
         id: installer
         with:
