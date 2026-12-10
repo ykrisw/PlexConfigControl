@@ -5,8 +5,8 @@ Download the ZIP for your operating system, extract it and open the installer.
 | Computer | Open |
 |---|---|
 | macOS, Apple Silicon (M1 or later) | `PlexConfigControl Setup.app` |
-| Windows 10/11, 64-bit | `PlexConfigControl Setup.exe` |
-| Ubuntu 22.04+, Mint 21+, Debian 12+, 64-bit desktop | `PlexConfigControl Setup` |
+| Windows, x86-64 | `PlexConfigControl Setup.exe` |
+| Linux x86-64 with an X11-compatible graphical session | `PlexConfigControl Setup` |
 
 1. Choose **English** in the installer window.
 2. Enter your TrueNAS address and administrator username.
@@ -38,6 +38,8 @@ in the `pcc` iXVolume and application state in `state`. Archives and logs go to
 the selected backup folder. Setup creates a new folder and its `Logs` subfolder. Existing folders and
 permissions are preserved. Compatible archives placed in the new folder
 appear automatically in the panel.
+
+See the GitHub release for the operating systems and Linux userspace versions covered by automated testing.
 
 These installers are not publisher-signed. Your computer may require approval
 before launching a downloaded installer. On Linux, the executable must retain
