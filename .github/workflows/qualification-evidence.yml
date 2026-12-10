@@ -14,7 +14,7 @@ jobs:
       - name: Report relevant test failures
         run: |
           for id in 149492025123 149492025167 149492025377 149492025502 149492025511; do
-            if ! gh api "repos/$GH_REPO/actions/jobs/$id/logs" > "job-$id.txt" 2>"error-$id.txt"; then
+            if ! gh api --allow-escape-sequences "repos/$GH_REPO/actions/jobs/$id/logs" > "job-$id.txt" 2>"error-$id.txt"; then
               detail="$(cut -c1-180 "error-$id.txt" | tail -n 2)"
             else
             detail="$(sed -E 's/^[^ ]+ //' "job-$id.txt" | grep -E 'Traceback|File ".+desktop_e2e|Error:|Message:|FAILED|Assertion' | tail -n 15 | cut -c1-350 || true)"
