@@ -1,6 +1,11 @@
 name: TrueNAS Preview 7 ZIP distribution
 on:
   workflow_dispatch:
+    inputs:
+      macos_zip:
+        description: Publish the verified macOS ZIP while the native distribution runner is queued
+        type: boolean
+        default: false
 defaults:
   run:
     working-directory: TrueNAS
@@ -9,6 +14,7 @@ permissions:
   actions: read
 jobs:
   native-distribution:
+    if: ${{ !inputs.macos_zip }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -51,6 +57,47 @@ jobs:
           retention-days: 30
           if-no-files-found: error
       - name: Confirm that the published ZIP has the verified SHA-256
+        env:
+          ARTIFACT_DIGEST: ${{ steps.installer.outputs.artifact-digest }}
+        run: python -c "from os import environ; from pathlib import Path; assert Path('download/SHA256SUMS').read_text().split()[0] == environ['ARTIFACT_DIGEST']"
+  verified-macos-zip:
+    if: inputs.macos_zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Verify native build and packaging from the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48608876359" --jq '.head_sha + ":" + .conclusion' |
+            grep -Fx 'da9ec05bc22b79860295fe2b08226541d1495364:success'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48608876359/jobs" |
+            jq -e '[.jobs[] | select((.name | startswith("build (macos-15,")) or .name == "package (macOS)")] | length == 2 and all(.conclusion == "success")'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 48608876359
+          github-token: ${{ github.token }}
+          name: truenas-167-preview7-input-macOS
+          path: download
+      - name: Verify ZIP checksum, archive and Apple Silicon executable
+        working-directory: download
+        run: |
+          sha256sum -c SHA256SUMS
+          zip=PlexConfigControl_TrueNAS_v1.6.7_macOS_PREVIEW7.zip
+          unzip -tq "$zip"
+          unzip -p "$zip" 'PlexConfigControl Setup.app/Contents/MacOS/PlexConfigControl Setup' > "$RUNNER_TEMP/PlexConfigControl-Setup"
+          file "$RUNNER_TEMP/PlexConfigControl-Setup" | grep -F 'Mach-O 64-bit executable arm64'
+      - uses: actions/upload-artifact@v7
+        id: installer
+        with:
+          path: download/PlexConfigControl_TrueNAS_v1.6.7_macOS_PREVIEW7.zip
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+      - name: Verify the published checksum
         env:
           ARTIFACT_DIGEST: ${{ steps.installer.outputs.artifact-digest }}
         run: python -c "from os import environ; from pathlib import Path; assert Path('download/SHA256SUMS').read_text().split()[0] == environ['ARTIFACT_DIGEST']"
