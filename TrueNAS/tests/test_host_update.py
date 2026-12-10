@@ -146,28 +146,31 @@ class HostUpdateTests(unittest.TestCase):
         self.assert_final_metadata(metadata, versions)
 
     def test_164_to_current_preview_registers_matching_metadata(self):
-        self.assert_preview_upgrade('1.6.4', '1.6.7-rc.10')
+        self.assert_preview_upgrade('1.6.4', '1.6.8')
 
-    def test_167_preview3_to_167_preview10(self):
-        self.assert_preview_upgrade('1.6.7-rc.3', '1.6.7-rc.10')
+    def test_167_preview3_to_168(self):
+        self.assert_preview_upgrade('1.6.7-rc.3', '1.6.8')
 
-    def test_167_preview4_to_167_preview10(self):
-        self.assert_preview_upgrade('1.6.7-rc.4', '1.6.7-rc.10')
+    def test_167_preview4_to_168(self):
+        self.assert_preview_upgrade('1.6.7-rc.4', '1.6.8')
 
-    def test_167_preview5_to_167_preview10(self):
-        self.assert_preview_upgrade('1.6.7-rc.5', '1.6.7-rc.10')
+    def test_167_preview5_to_168(self):
+        self.assert_preview_upgrade('1.6.7-rc.5', '1.6.8')
 
-    def test_167_preview6_to_167_preview10(self):
-        self.assert_preview_upgrade('1.6.7-rc.6', '1.6.7-rc.10')
+    def test_167_preview6_to_168(self):
+        self.assert_preview_upgrade('1.6.7-rc.6', '1.6.8')
 
-    def test_167_preview7_to_167_preview10(self):
-        self.assert_preview_upgrade('1.6.7-rc.7', '1.6.7-rc.10')
+    def test_167_preview7_to_168(self):
+        self.assert_preview_upgrade('1.6.7-rc.7', '1.6.8')
 
-    def test_167_preview8_to_167_preview10(self):
-        self.assert_preview_upgrade('1.6.7-rc.8', '1.6.7-rc.10')
+    def test_167_preview8_to_168(self):
+        self.assert_preview_upgrade('1.6.7-rc.8', '1.6.8')
 
-    def test_167_preview9_to_167_preview10(self):
-        self.assert_preview_upgrade('1.6.7-rc.9', '1.6.7-rc.10')
+    def test_167_preview9_to_168(self):
+        self.assert_preview_upgrade('1.6.7-rc.9', '1.6.8')
+
+    def test_167_preview10_to_168(self):
+        self.assert_preview_upgrade('1.6.7-rc.10', '1.6.8')
 
     def test_167_preview2_to_167_preview3(self):
         self.assert_preview_upgrade('1.6.7-rc.2', '1.6.7-rc.3')

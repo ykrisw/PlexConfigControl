@@ -15,9 +15,11 @@ PLATFORMS = {'macOS': MACOS_BUNDLE, 'Windows': 'PlexConfigControl Setup.exe',
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def filename(platform, *, preview=True):
-    suffix = '_PREVIEW10' if preview else ''
-    return f'PlexConfigControl_TrueNAS_v1.6.7_{platform}{suffix}.zip'
+ARCHITECTURES = {'macOS': 'ARM64', 'Windows': 'x86-64', 'Linux': 'x86-64'}
+
+
+def filename(platform):
+    return f'PlexConfigControl_TrueNAS_v1.6.8_{platform}_{ARCHITECTURES[platform]}.zip'
 
 
 def package(source, output, platform):

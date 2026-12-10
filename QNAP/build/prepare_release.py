@@ -9,7 +9,7 @@ import subprocess
 import sys
 import zipfile
 
-PRODUCT = "PlexConfigControl 1.6.7 QuTShero"
+PRODUCT = "PlexConfigControl 1.6.8 QuTShero"
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_SHA256 = "6d71dd5161101fcc8dba84c9ec6181ffa50ac2ff9e66678c18653d48a233b0e9"
 PANEL_WORDING = {
@@ -319,12 +319,12 @@ html, body { margin: 0; min-height: 100%; }
                               PRODUCT+' działa w QNAP App Center i przechowuje ustawienia w katalogu pakietu.')
         elif name=='panel-shell.mjs':
             text=text.replace('</svg>PlexConfigControl</div>',
-                '</svg><span>PlexConfigControl QuTS hero <small class="pcc-brand-version">v1.6.7</small></span></div>')
+                '</svg><span>PlexConfigControl QuTS hero <small class="pcc-brand-version">v1.6.8</small></span></div>')
         else:
             text=text.replace('PlexConfigControl',PRODUCT)
         path.write_text(text)
     setup=control/'setup.html'
-    setup.write_text((ROOT/'build/qpkg/setup.html').read_text().replace('<b>Plex</b>ConfigControl','<b>Plex</b>ConfigControl 1.6.7 QuTShero'))
+    setup.write_text((ROOT/'build/qpkg/setup.html').read_text().replace('<b>Plex</b>ConfigControl','<b>Plex</b>ConfigControl 1.6.8 QuTShero'))
     for file in static.glob("*.mjs"):
         text = file.read_text()
         for old, new in PANEL_WORDING.items():
@@ -335,8 +335,8 @@ html, body { margin: 0; min-height: 100%; }
     for file in static.glob("*.mjs"):
         subprocess.run(["node", "--check", str(file)], check=True)
     versions = {
-        destination / "plexconfigcontrol/__init__.py": "1.6.7",
-        static / "settings-view.mjs": "1.6.7",
+        destination / "plexconfigcontrol/__init__.py": "1.6.8",
+        static / "settings-view.mjs": "1.6.8",
     }
     for file, version in versions.items():
         text = file.read_text()

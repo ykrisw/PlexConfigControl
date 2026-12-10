@@ -1,0 +1,76 @@
+name: Stage verified PlexConfigControl 1.6.8 release assets
+on:
+  workflow_dispatch:
+    inputs:
+      truenas_run:
+        description: Successful TrueNAS qualification run ID
+        required: true
+        type: string
+      qnap_run:
+        description: Successful QNAP qualification run ID
+        required: true
+        type: string
+      regression_run:
+        description: Successful application regression run ID
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/release/1.6.8'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TRUENAS_RUN: ${{ inputs.truenas_run }}
+      QNAP_RUN: ${{ inputs.qnap_run }}
+      REGRESSION_RUN: ${{ inputs.regression_run }}
+    steps:
+      - name: Match qualification to this source revision
+        run: |
+          verify() {
+            [[ "$1" =~ ^[0-9]+$ ]]
+            gh api "repos/$GH_REPO/actions/runs/$1" |
+              jq -e --arg sha "$GITHUB_SHA" --arg workflow "$2" \
+                '.head_sha == $sha and .path == $workflow and .conclusion == "success"' >/dev/null
+          }
+          verify "$TRUENAS_RUN" .github/workflows/truenas-1.6.8.yml
+          verify "$QNAP_RUN" .github/workflows/qnap-1.6.8.yml
+          verify "$REGRESSION_RUN" .github/workflows/tests.yml
+          gh api "repos/$GH_REPO/actions/runs/$TRUENAS_RUN/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.name | startswith("Linux compatibility ("))] |
+              length == 7 and all(.conclusion == "success")' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.truenas_run }}
+          pattern: candidate-TrueNAS-*
+          path: candidates
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.qnap_run }}
+          name: candidate-QNAP
+          path: candidates/candidate-QNAP
+      - name: Verify, assemble and upload four ZIPs with individual checksums
+        run: |
+          mkdir assets
+          stage_zip() {
+            local dir="candidates/$1" zip="$2"
+            (cd "$dir" && sha256sum --strict -c SHA256SUMS)
+            test "$(wc -l < "$dir/SHA256SUMS")" -eq 1
+            test "$(awk '{print $2}' "$dir/SHA256SUMS")" = "$zip"
+            unzip -tq "$dir/$zip"
+            cp "$dir/$zip" "assets/$zip"
+            cp "$dir/SHA256SUMS" "assets/$zip.sha256"
+          }
+          stage_zip candidate-TrueNAS-macOS PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip
+          stage_zip candidate-TrueNAS-Windows PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip
+          stage_zip candidate-TrueNAS-Linux PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip
+          stage_zip candidate-QNAP PlexConfigControl_QuTShero_v1.6.8_x86-64.zip
+          (cd assets && sha256sum --strict -c ./*.sha256)
+          gh release create v1.6.8 --draft --target "$GITHUB_SHA" --title 'PlexConfigControl 1.6.8' \
+            --notes 'PlexConfigControl 1.6.8 · Four independent installers for QNAP QuTS hero and TrueNAS SCALE.' assets/*

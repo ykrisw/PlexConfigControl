@@ -1,0 +1,141 @@
+name: PlexConfigControl 1.6.8 QuTShero
+run-name: PlexConfigControl 1.6.8 QuTShero
+on:
+  push:
+    branches: [release/1.6.8]
+  workflow_dispatch:
+defaults:
+  run:
+    working-directory: QNAP
+permissions:
+  contents: read
+concurrency:
+  group: qnap-installer-1.6.8-qualification
+  cancel-in-progress: true
+jobs:
+  notice-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit, msedge]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare native QNAP frontend test tools
+        run: |
+          python -m pip install 'playwright>=1.56,<2' CairoSVG==2.8.2 Pillow
+          python -m playwright install --with-deps '${{ matrix.browser }}'
+          python build/prepare_release.py .qnap-notice/source
+          PCC_QNAP_SOURCE="$PWD/.qnap-notice/source" python -m unittest discover -s tests -p test_runtime_fixes.py -v
+          PCC_QNAP_SOURCE="$PWD/.qnap-notice/source" node --test tests/test_restore_selection.mjs
+      - name: Verify the QNAP sign-in notice through the real dialog
+        env:
+          PCC_STATIC: .qnap-notice/source/plexconfigcontrol/static
+          PCC_TEST_BROWSER: ${{ matrix.browser }}
+        run: |
+          PCC_PROGRESS_EVIDENCE=progress-evidence python ../TrueNAS/tests/progress_pixels_e2e.py
+          python ../TrueNAS/tests/progress_clock_e2e.py
+          python tests/first_run_setup_e2e.py
+          python tests/qnap_login_notice_e2e.py
+          python tests/qnap_archives_e2e.py
+          if [[ "$PCC_TEST_BROWSER" != msedge ]]; then PCC_PLATFORM=qnap python ../TrueNAS/tests/visual_refresh_preview_e2e.py; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qnap-progress-${{ matrix.browser }}
+          path: QNAP/progress-evidence/
+          retention-days: 30
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare verified QNAP source and shared UI
+        run: |
+          python -m pip install CairoSVG==2.8.2
+          python build/prepare_release.py .qnap-build/source
+          bash -n .qnap-build/source/deploy/qnap/qpkg/package_routines
+          bash -n .qnap-build/source/deploy/qnap/qpkg/PCC.sh
+          python -m unittest discover -s tests -p test_lifecycle.py -v
+          python -m unittest discover -s tests -p test_certificate_reload.py -v
+      - name: Fetch pinned runtime and QDK
+        run: |
+          python - <<'PY'
+          import pathlib, json, urllib.request, hashlib, subprocess
+          root = pathlib.Path(".qnap-build")
+          info = json.loads((root/"source/source-provenance.json").read_text())
+          assert info["qdk_commit"] == "b7b5f4c86ebe95b10a62d64725515e7cdcf4bb35"
+          runtime = root/"python.tar.gz"
+          urllib.request.urlretrieve(info["python"]["url"], runtime)
+          assert hashlib.sha256(runtime.read_bytes()).hexdigest() == info["python"]["sha256"]
+          subprocess.run(["git","clone","https://github.com/qnap-dev/QDK.git",str(root/"qdk")],check=True)
+          subprocess.run(["git","-C",str(root/"qdk"),"checkout","--detach",info["qdk_commit"]],check=True)
+          PY
+      - name: Build locked private dependencies
+        run: python build/build_dependencies.py --output .qnap-build/lib --smoke-test
+      - name: Build and verify native QPKG
+        run: |
+          python .qnap-build/source/deploy/qnap/build_qpkg_preview.py --python-archive .qnap-build/python.tar.gz --dependencies .qnap-build/lib --qdk .qnap-build/qdk --private-tar .qnap-build/source/qnap-private-tar --output .qnap-build/output
+          python - <<'PY'
+          import tarfile
+          with tarfile.open(".qnap-build/output/verified-qpkg/data.tar.gz") as archive:
+              names = archive.getnames()
+              for name in (".qpkg_icon.gif", ".qpkg_icon_80.gif", ".qpkg_icon_gray.gif",
+                           "app/plexconfigcontrol/static/archive-refresh.mjs"):
+                  assert "./" + name in names, name
+          from pathlib import Path
+          cfg = Path(".qnap-build/output/verified-qpkg/qpkg.cfg").read_text()
+          assert 'QPKG_VER="1.6.8"' in cfg
+          assert 'QPKG_NAME="PCC"' in cfg
+          assert 'QPKG_DISPLAY_NAME="PlexConfigControl 1.6.8 QuTShero"' in cfg
+          assert 'QPKG_AUTHOR="Krzysztof Wojciechowski"' in cfg
+          assert 'Plex configuration backup and restore with data verification.' in cfg
+          with tarfile.open(".qnap-build/output/verified-qpkg/data.tar.gz") as archive:
+              settings = archive.extractfile("./app/plexconfigcontrol/static/settings-view.mjs").read().decode()
+              assert "'[data-version]':'1.6.8'" in settings
+          print("QNAP version 1.6.8, publisher, summary, icons and refresh asset: OK")
+          PY
+          mkdir -p qnap-release
+          cp ".qnap-build/output/release/PlexConfigControl 1.6.8 QuTShero.qpkg" qnap-release/
+      - name: Verify fresh install using the actual packaged server and service UID
+        run: sudo --preserve-env=GITHUB_ACTIONS "$(command -v python)" tests/packaged_install_e2e.py "qnap-release/PlexConfigControl 1.6.8 QuTShero.qpkg"
+      - name: Verify an upgrade from the published QNAP 1.6.6 package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download v1.6.6 --pattern PlexConfigControl.1.6.6.QuTShero.qpkg --dir .qnap-build
+          proof=$(gh api "repos/$GH_REPO/releases/tags/v1.6.6" --jq '.assets[] | select(.name=="PlexConfigControl.1.6.6.QuTShero.qpkg") | .digest')
+          printf '%s  %s\n' "${proof#sha256:}" .qnap-build/PlexConfigControl.1.6.6.QuTShero.qpkg | sha256sum --strict -c -
+          sudo --preserve-env=GITHUB_ACTIONS "$(command -v python)" tests/packaged_install_e2e.py \
+            'qnap-release/PlexConfigControl 1.6.8 QuTShero.qpkg' --upgrade-from .qnap-build/PlexConfigControl.1.6.6.QuTShero.qpkg
+      - name: Package and verify the independent QNAP ZIP
+        run: |
+          mkdir -p release
+          python -m zipfile -c release/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip \
+            'qnap-release/PlexConfigControl 1.6.8 QuTShero.qpkg' Install.txt LICENSE
+          python -m zipfile -t release/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip
+          cd release
+          sha256sum PlexConfigControl_QuTShero_v1.6.8_x86-64.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-QNAP
+          path: QNAP/release/*
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
