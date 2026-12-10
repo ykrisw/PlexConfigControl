@@ -13,7 +13,7 @@ from plexconfigcontrol import APP_VERSION
 from plexconfigcontrol.host_install import InstallError, LocalMiddleware
 from plexconfigcontrol.host_ownership import Ownership, fingerprint, maintenance_lock
 from plexconfigcontrol.host_uninstall import (confirm_app_absent, identity_snapshot, remove_identity,
-                                             remove_images, remove_owned_app)
+                                             remove_images, remove_owned_app, verify_dataset_users)
 from plexconfigcontrol.locking import operation_lock
 from plexconfigcontrol.image_bundle import REPOSITORIES, digest, verify_payload
 
@@ -99,7 +99,15 @@ class UninstallMiddlewareTests(unittest.TestCase):
         with patch(module + 'inspect', side_effect=[owned, None]), \
                 patch(module + 'docker', return_value='') as docker_call:
             remove_images(record)
-        self.assertEqual(docker_call.call_args.args, ('image', 'rm', tag))
+        self.assertEqual(docker_call.call_args.args, ('image', 'rm', '--no-prune', tag))
+
+    def test_stopped_foreign_container_using_pcc_dataset_blocks_removal(self):
+        module = 'plexconfigcontrol.host_uninstall.'
+        row = {'Id': 'foreign', 'Mounts': [{'Source': '/mnt/.ix-apps/app_mounts/plexconfigcontrol/pcc'}]}
+        with patch(module + 'docker', side_effect=['owned\nforeign\n', json.dumps([row])]) as docker_call:
+            with self.assertRaisesRegex(InstallError, 'Inny kontener'):
+                verify_dataset_users(['owned'])
+        docker_call.assert_any_call('inspect', '--type', 'container', 'foreign')
 
 
 @unittest.skipUnless(os.geteuid() == 0, 'root permissions are used by the host journal')
@@ -238,6 +246,7 @@ class OwnershipTests(unittest.TestCase):
                 patch(module + 'compose_identity', return_value='compose-proof'), \
                 patch(module + '_details', return_value=(self.parent / 'update.json', None)), \
                 patch(module + 'command', side_effect=zfs), \
+                patch(module + 'verify_dataset_users'), \
                 patch(module + 'docker_project', return_value=([], [], [])), \
                 patch(module + 'confirm_uninstall', return_value=True), \
                 patch.object(self.client, 'call', side_effect=identity_call):
