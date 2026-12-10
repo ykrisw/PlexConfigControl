@@ -14,8 +14,13 @@ jobs:
       - name: Report relevant test failures
         run: |
           for id in 149492025123 149492025167 149492025377 149492025502 149492025511; do
-            gh api "repos/$GH_REPO/actions/jobs/$id/logs" > "job-$id.txt"
-            detail="$(sed -E 's/^[^ ]+ //' "job-$id.txt" | grep -E 'Traceback|File ".+desktop_e2e|Error:|Message:|FAILED|Assertion' | tail -n 15 | cut -c1-800)"
+            if ! gh api "repos/$GH_REPO/actions/jobs/$id/logs" > "job-$id.txt" 2>"error-$id.txt"; then
+              detail="$(cut -c1-180 "error-$id.txt" | tail -n 2)"
+            else
+            detail="$(sed -E 's/^[^ ]+ //' "job-$id.txt" | grep -E 'Traceback|File ".+desktop_e2e|Error:|Message:|FAILED|Assertion' | tail -n 15 | cut -c1-350 || true)"
+              if [[ -z "$detail" ]]; then detail="$(tail -n 35 "job-$id.txt" | cut -c1-240)"; fi
+            fi
+            detail="${detail:0:3500}"
             detail="${detail//%/%25}"
             detail="${detail//$'\n'/%0A}"
             echo "::notice title=Browser job $id::$detail"
