@@ -1,5 +1,7 @@
 """Exercise the reviewed archive folder through the production Setup path."""
+import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
@@ -14,6 +16,29 @@ from plexconfigcontrol.host_install import (
 )
 from plexconfigcontrol.plex_storage import PlexStorage
 from plexconfigcontrol.storage import UnsafeDestination, reuse_destination
+
+
+PANEL_ARCHIVE_REQUEST = """
+import json
+import os
+import sys
+from pathlib import Path
+from plexconfigcontrol.web import Web
+
+uid, gid = map(int, sys.argv[3].split(':'))
+assert os.getresuid() == (uid, uid, uid)
+assert os.getresgid() == (gid, gid, gid)
+assert not set(os.getgroups()) - {gid}
+web = Web(Path(sys.argv[1]), archive_directory=Path(sys.argv[2]), archive_logs_enabled=False)
+web.account.initialize('archive-fixture-password')
+token, _ = web.sessions.create()
+statuses = []
+response = b''.join(web({'REQUEST_METHOD': 'GET', 'PATH_INFO': '/api/archives',
+                         'HTTP_COOKIE': 'pcc_session=' + token},
+                        lambda status, headers: statuses.append(status)))
+assert statuses == ['200 OK'], response
+print(json.dumps([row['name'] for row in json.loads(response)]))
+"""
 
 
 class ArchiveReuseTests(unittest.TestCase):
@@ -76,25 +101,28 @@ class ArchiveReuseTests(unittest.TestCase):
         return form_settings(values, panel_image='plexconfigcontrol:local',
                              worker_image='plexconfigcontrol-worker:local', sqlite_version='3.53.3')
 
-    def test_desktop_reuses_verified_folder_and_lists_archives_with_a_previous_prefix(self):
-        paths = [self.folder, self.logs, self.archive, self.log]
-        before = {path: path.stat() for path in paths}
+    def prepare_reused_folder(self):
         with (patch('plexconfigcontrol.installation_storage.discover_plex_storage', return_value=self.plex),
                 patch('plexconfigcontrol.host_install.APPS_MOUNT', str(self.apps)),
                 patch('plexconfigcontrol.deployment._path', side_effect=PurePosixPath),
                 patch('plexconfigcontrol.host_install._verify_private_file'),
-                patch('plexconfigcontrol.host_install._verify_local_images'),
-                patch('plexconfigcontrol.host_install.os.chown'),
-                patch('plexconfigcontrol.host_install.os.fchown'),
-                patch('plexconfigcontrol.host_install.os.geteuid', return_value=0),
-                patch('plexconfigcontrol.host_install.subprocess.run',
-                      return_value=SimpleNamespace(returncode=0))):
+                patch('plexconfigcontrol.host_install._verify_local_images')):
             plan = archive_plan(self.api, self.parent, self.folder.name, 'PlexConfig',
                                 self.filesystem, reuse_existing=True)
             settings = self.settings(destination_identity(plan.existing))
             expected = _prepare(self.api, settings, managed_private=True)
             self.provisioned = True
-            compose = prepare_compose(self.api, settings, expected, confirmed=True, managed_private=True)
+            return prepare_compose(self.api, settings, expected, confirmed=True, managed_private=True)
+
+    def test_desktop_reuses_verified_folder_and_lists_archives_with_a_previous_prefix(self):
+        paths = [self.folder, self.logs, self.archive, self.log]
+        before = {path: path.stat() for path in paths}
+        with (patch('plexconfigcontrol.host_install.os.chown'),
+                patch('plexconfigcontrol.host_install.os.fchown'),
+                patch('plexconfigcontrol.host_install.os.geteuid', return_value=0),
+                patch('plexconfigcontrol.host_install.subprocess.run',
+                      return_value=SimpleNamespace(returncode=0))):
+            compose = self.prepare_reused_folder()
         self.assertIn(str(self.folder), [mount['source'] for mount in compose['services']['panel']['volumes']])
         self.assertEqual([entry.name for entry in ArchiveStore(self.folder, self.state).list()], [self.archive.name])
         self.assertEqual(self.archive.read_bytes(), b'previous archive')
@@ -132,14 +160,58 @@ class ArchiveReuseTests(unittest.TestCase):
                 check_archive_reuse(self.api, destination, self.filesystem)
         probe.assert_not_called()
 
-    @unittest.skipUnless(os.geteuid() == 0, 'real panel UID check requires root')
-    def test_actual_uid_568_read_access_is_checked_without_repairing_permissions(self):
+    def reported_permissions(self):
+        for path, owner in ((self.parent, 568), (self.folder, 0), (self.logs, 0)):
+            os.chown(path, owner, 568)
+            path.chmod(0o070)
+
+    @unittest.skipUnless(os.geteuid() == 0, 'real panel credentials require root')
+    def test_actual_credentials_respect_primary_group_and_owner_precedence(self):
+        self.reported_permissions()
         destination = reuse_destination(self.parent, folder_name=self.folder.name)
-        self.folder.chmod(0o755)
+        paths = [self.parent, self.folder, self.logs, self.archive, self.log]
+        before = {path: path.stat() for path in paths}
         check_archive_reuse(self.api, destination, self.filesystem)
-        self.folder.chmod(0o700)
-        before = self.folder.stat()
-        with self.assertRaisesRegex(ArchiveReuseError, 'UID 568'):
-            check_archive_reuse(self.api, destination, self.filesystem)
-        self.assertEqual(self.folder.stat().st_mode, before.st_mode)
-        self.assertEqual(self.folder.stat().st_ctime_ns, before.st_ctime_ns)
+        for path, original in before.items():
+            actual = path.stat()
+            for field in ('st_uid', 'st_gid', 'st_mode', 'st_ctime_ns', 'st_mtime_ns'):
+                self.assertEqual(getattr(actual, field), getattr(original, field), (path, field))
+
+        for uid, gid, mode in ((568, 568, 0o070), (0, 569, 0o070), (0, 568, 0o040), (0, 568, 0o010)):
+            with self.subTest(uid=uid, gid=gid, mode=oct(mode)):
+                os.chown(self.folder, uid, gid)
+                self.folder.chmod(mode)
+                original = self.folder.stat()
+                with self.assertRaisesRegex(ArchiveReuseError, '568:568'):
+                    check_archive_reuse(self.api, destination, self.filesystem)
+                self.assertEqual(self.folder.stat().st_ctime_ns, original.st_ctime_ns)
+
+    @unittest.skipUnless(os.geteuid() == 0 and os.environ.get('PCC_PANEL_TEST_IMAGE'),
+                         'requires the built panel image and privileged fixture setup')
+    def test_reviewed_folder_is_listed_by_the_built_panel_under_its_compose_identity(self):
+        self.reported_permissions()
+        paths = [self.parent, self.folder, self.logs, self.archive, self.log]
+        before = {path: path.stat() for path in paths}
+        panel = self.prepare_reused_folder()['services']['panel']
+        user = panel['user']
+        self.assertEqual(user, '568:568')
+        archives = panel['environment']['PCC_ARCHIVE_DIRECTORY']
+        mounts = {entry['target']: entry for entry in panel['volumes']}
+        self.assertTrue(mounts[archives]['read_only'])
+        self.assertEqual(mounts[archives]['source'], str(self.folder))
+        state = next(entry['target'] for entry in panel['volumes'] if entry['source'] == str(self.state))
+        result = subprocess.run(
+            ['docker', 'run', '--rm', '--network', 'none', '--read-only',
+             '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--user', user,
+             '--mount', f'type=bind,src={self.folder},dst={archives},readonly',
+             '--mount', f'type=bind,src={self.state},dst={state}', '--entrypoint', 'python',
+             os.environ['PCC_PANEL_TEST_IMAGE'], '-B', '-c', PANEL_ARCHIVE_REQUEST, state, archives, user],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [self.archive.name])
+        self.assertEqual(self.archive.read_bytes(), b'previous archive')
+        self.assertEqual(self.log.read_bytes(), b'previous log')
+        for path, original in before.items():
+            actual = path.stat()
+            for field in ('st_uid', 'st_gid', 'st_mode', 'st_ctime_ns', 'st_mtime_ns'):
+                self.assertEqual(getattr(actual, field), getattr(original, field), (path, field))

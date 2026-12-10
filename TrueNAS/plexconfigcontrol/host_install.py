@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 
 from .catalog_bundle import APP, catalog_files, with_plex_sqlite
-from .deployment import Deployment
+from .deployment import Deployment, PANEL_GID, PANEL_UID
 from .installation_storage import create_storage, plan_storage
 from .naming import save_naming
 from .storage import DestinationChanged, UnsafeDestination, verify_destination
@@ -185,10 +185,26 @@ def destination_identity(destination):
     return [destination.device, destination.inode, destination.logs_device, destination.logs_inode]
 
 
+_PANEL_ARCHIVE_PROBE = """
+import os
+
+try:
+    fd = os.open('.', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        with os.scandir(fd) as entries:
+            next(entries, None)
+    finally:
+        os.close(fd)
+except PermissionError:
+    raise SystemExit(13)
+"""
+
+
 def check_archive_reuse(api, destination, archive_filesystem):
     # Verify the API mount identity as well as the device/inode checks. The
-    # panel reads a direct bind mount, so test access from that directory as
-    # its unprivileged UID without requiring traversal of host ancestors.
+    # panel opens its read-only bind mount directly. Test an actual open and
+    # listing under the panel credentials: ZFS can handle access(2) and open(2)
+    # differently. Host ancestors are outside the panel's bind mount.
     try:
         matches = all(_zfs(api, str(path)) == archive_filesystem for path in (destination.root, destination.logs))
     except (StorageDiscoveryError, InstallError) as error:
@@ -201,14 +217,15 @@ def check_archive_reuse(api, destination, archive_filesystem):
         raise ArchiveReuseError('Folder kopii lub Logs nie pozwala na zapis.')
     try:
         result = subprocess.run(
-            ['setpriv', f'--reuid={UID}', f'--regid={UID}', '--clear-groups',
-             '/usr/bin/test', '-r', '.', '-a', '-x', '.'],
+            ['setpriv', f'--reuid={PANEL_UID}', f'--regid={PANEL_GID}', '--clear-groups',
+             '--no-new-privs', '--inh-caps=-all', '--ambient-caps=-all', '--bounding-set=-all',
+             sys.executable, '-I', '-S', '-B', '-c', _PANEL_ARCHIVE_PROBE],
             cwd=destination.root, capture_output=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
         raise ArchiveReuseError('Nie udało się sprawdzić dostępu panelu do folderu kopii.') from error
     if result.returncode != 0:
-        if result.returncode == 1:
-            raise ArchiveReuseError('Panel PCC (UID 568) nie ma dostępu do odczytu lub przeszukiwania folderu kopii.')
+        if result.returncode == 13:
+            raise ArchiveReuseError('Panel PCC (UID/GID 568:568) nie może otworzyć lub odczytać folderu kopii.')
         raise ArchiveReuseError('Nie udało się sprawdzić dostępu panelu do folderu kopii.')
     try:
         verified = verify_destination(destination)
