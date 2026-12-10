@@ -27,7 +27,7 @@ permissions:
   actions: read
 jobs:
   stage:
-    if: github.ref == 'refs/heads/release/1.6.8'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -41,10 +41,13 @@ jobs:
     steps:
       - name: Match qualification to this source revision
         run: |
+          source_sha=$(gh api "repos/$GH_REPO/git/ref/heads/release/1.6.8" --jq .object.sha)
+          [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]]
+          echo "PCC_SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
           verify() {
             [[ "$1" =~ ^[0-9]+$ ]]
             gh api "repos/$GH_REPO/actions/runs/$1" |
-              jq -e --arg sha "$GITHUB_SHA" --arg workflow "$2" \
+              jq -e --arg sha "$source_sha" --arg workflow "$2" \
                 '.head_sha == $sha and .path == $workflow and .conclusion == "success"' >/dev/null
           }
           verify "$TRUENAS_RUN" .github/workflows/truenas-1.6.8.yml
@@ -72,17 +75,19 @@ jobs:
           mkdir assets
           stage_zip() {
             local dir="candidates/$1" zip="$2"
+            local checksum artifact_name
             (cd "$dir" && sha256sum --strict -c SHA256SUMS)
             test "$(wc -l < "$dir/SHA256SUMS")" -eq 1
-            test "$(awk '{print $2}' "$dir/SHA256SUMS")" = "$zip"
+            read -r checksum artifact_name < <(tr -d '\r' < "$dir/SHA256SUMS")
+            [[ "$checksum" =~ ^[a-f0-9]{64}$ && "$artifact_name" == "$zip" ]]
             unzip -tq "$dir/$zip"
             cp "$dir/$zip" "assets/$zip"
-            cp "$dir/SHA256SUMS" "assets/$zip.sha256"
+            printf '%s  %s\n' "$checksum" "$zip" > "assets/$zip.sha256"
           }
           stage_zip candidate-TrueNAS-macOS PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip
           stage_zip candidate-TrueNAS-Windows PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip
           stage_zip candidate-TrueNAS-Linux PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip
           stage_zip candidate-QNAP PlexConfigControl_QuTShero_v1.6.8_x86-64.zip
           (cd assets && sha256sum --strict -c ./*.sha256)
-          gh release create v1.6.8 --draft --target "$GITHUB_SHA" --title 'PlexConfigControl 1.6.8' \
+          gh release create v1.6.8 --draft --target "$PCC_SOURCE_SHA" --title 'PlexConfigControl 1.6.8' \
             --notes 'PlexConfigControl 1.6.8 · Four independent installers for QNAP QuTS hero and TrueNAS SCALE.' assets/*
