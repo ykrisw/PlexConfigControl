@@ -200,6 +200,7 @@ jobs:
           if-no-files-found: error
   native-distribution:
     needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
