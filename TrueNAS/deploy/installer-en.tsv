@@ -206,3 +206,4 @@ TrueNAS nadal widzi aplikację PCC. Sprawdź Apps i ponów deinstalację.	TrueNA
 Pozostała konfiguracja aplikacji PCC. Wymagana jest kontrola administratora.	PCC app configuration remains. Administrator review required.
 Nie usunięto datasetu PCC. Sprawdź migawki i użycie datasetu.	Could not remove the PCC dataset. Check snapshots and dataset usage.
 W katalogu montowania PCC pozostały dane. Wymagana jest kontrola administratora.	Data remains in the PCC mount directory. Administrator review required.
+Inny kontener używa datasetu PCC. Wymagana jest kontrola administratora.	Another container uses a PCC dataset. Administrator review required.

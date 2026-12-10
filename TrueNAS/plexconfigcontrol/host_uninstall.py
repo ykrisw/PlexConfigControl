@@ -74,6 +74,19 @@ def docker_project(compose, instance):
     return container_ids, networks, volumes
 
 
+def verify_dataset_users(owned_containers):
+    foreign = set(docker('ps', '-aq', '--no-trunc').split()) - set(owned_containers)
+    if foreign:
+        containers = json.loads(docker('inspect', '--type', 'container', *sorted(foreign)))
+        if {container['Id'] for container in containers} != foreign:
+            raise InstallError('Cannot verify Docker container storage')
+        for container in containers:
+            for mount in container['Mounts']:
+                source = mount.get('Source')
+                if source and Path(source).resolve().is_relative_to(STATE):
+                    raise InstallError('Inny kontener używa datasetu PCC. Wymagana jest kontrola administratora.')
+
+
 def identity_snapshot(client, record):
     current = {}
     identities = record['identities']
@@ -134,7 +147,7 @@ def remove_images(record):
                 or image.get('RepoDigests')
                 or any(record['images'].get(tag) != identity for tag in tags)):
             raise InstallError(f'PCC image is shared or has changed: {reference}')
-        docker('image', 'rm', reference)
+        docker('image', 'rm', '--no-prune', reference)
         if inspect(reference) is not None:
             raise InstallError(f'Docker did not confirm removal of {reference}')
 
@@ -195,15 +208,15 @@ def remove_owned_app(api, client, journal):
     residual_project = {'services': dict.fromkeys(services), 'volumes': dict.fromkeys(record.get('volumes', []))}
     if not app:
         confirm_app_absent(api)
-        docker_project(residual_project, journal.instance)
     if app and datasets != record['datasets']:
         raise InstallError('PCC dataset inventory changed')
     if datasets:
         snapshots = command('zfs', 'list', '-H', '-t', 'snapshot', '-o', 'name', '-r', next(iter(sorted(datasets))))
         if snapshots:
             raise InstallError('PCC datasets contain snapshots; they were not removed')
-    if app:
-        docker_project(compose, journal.instance)
+    containers, _, _ = docker_project(compose if app else residual_project, journal.instance)
+    if datasets:
+        verify_dataset_users(containers)
     identity_snapshot(client, record)
     private_plan(record)
     print('Scope: recorded PCC app, images, identities and private files. Plex, archives, logs and snapshots are preserved.')
@@ -271,6 +284,7 @@ def remove_owned_app(api, client, journal):
     # The host maintenance lock remains held and the app and workers are absent.
     for name in sorted(datasets, key=lambda name: (-name.count('/'), name)):
         confirm_app_absent(api)
+        verify_dataset_users([])
         remaining = app_datasets(api, journal.dataset)
         if any(datasets.get(candidate) != guid for candidate, guid in remaining.items()):
             raise InstallError('Dataset changed during cleanup')
