@@ -19,7 +19,7 @@ Pakiet dla QuTS hero z ZFS na x86-64, nie dla ARM ani zwykłego QTS. Wydawca: Kr
 | Instrukcje i ograniczenia | [build/README.md](build/README.md) |
 | Licencja aplikacji | [LICENSE](LICENSE) |
 
-ZIP źródeł jest historyczną bazą 1.0.5 o zachowanej sumie kontrolnej. Kwalifikowany pakiet ma numer wersji **1.6.6**. Skrypt `build/prepare_release.py` weryfikuje ZIP, rozpakowuje źródła i nakłada aktualny interfejs oraz poprawki QNAP. Przykład: `python build/prepare_release.py .qnap-build/source` (Node.js i CairoSVG 2.8.2 na komputerze budującym).
+ZIP źródeł jest historyczną bazą 1.0.5 o zachowanej sumie kontrolnej. Bieżący skrypt buduje pakiet w wersji **1.6.8**. Skrypt `build/prepare_release.py` weryfikuje ZIP, rozpakowuje źródła i nakłada aktualny interfejs oraz poprawki QNAP. Przykład: `python build/prepare_release.py .qnap-build/source` (Node.js i CairoSVG 2.8.2 na komputerze budującym).
 
 Ten katalog zawiera własne dane wejściowe budowania i nie wymaga plików z TrueNAS. Zmiany wspólnego wyglądu należy stosować w obu zbiorach. Licencje i źródła GNU tar oraz jego zależności pozostają w eksporcie źródłowym.
 
