@@ -1,27 +1,23 @@
-# PlexConfigControl 1.6.6 QuTShero
+# PlexConfigControl 1.6.8 — QNAP QuTS hero
 
-Oficjalne wydanie QNAP, zatwierdzone przez właściciela po kwalifikacji na rzeczywistym NAS-ie.
+[Download the QNAP installer ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip) · [SHA-256](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip.sha256) · [Official release](https://github.com/ykrisw/PlexConfigControl/releases/tag/v1.6.8)
 
-[**Pobierz PlexConfigControl 1.6.6 QuTShero.qpkg**](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.6/PlexConfigControl.1.6.6.QuTShero.qpkg) · [SHA-256](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.6/SHA256SUMS_QNAP) · [Wydanie](https://github.com/ykrisw/PlexConfigControl/releases/tag/v1.6.6)
+The ZIP contains the PL/EN installer and QPKG for manual installation in App Center. This unsigned package targets x86-64 QuTS hero systems with ZFS, not ARM or plain QTS. Publisher: Krzysztof Wojciechowski.
 
-Kanały App Center: [polski](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.6/qnap-repository-pl.xml) · [angielski](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.6/qnap-repository.xml)
+Version 1.6.8 retains the qualified 1.6.7 behavior, including archive folder reuse and timer synchronization after wake.
 
-Zakwalifikowany instalator zbudowano z commita [914d4cc](https://github.com/ykrisw/PlexConfigControl/commit/914d4cc1f38833e0d993a2d2871c9af01053ae1f) i udostępniono w [przebiegu GitHub Actions](https://github.com/ykrisw/PlexConfigControl/actions/runs/47841920245). GitHub zastępuje spacje kropkami w nazwie pobieranego zasobu.
-
-Pakiet dla QuTS hero z ZFS na x86-64, nie dla ARM ani zwykłego QTS. Wydawca: Krzysztof Wojciechowski. Pakiet pozostaje niepodpisany cyfrowo.
-
-| Zawartość | Lokalizacja |
+| Contents | Location |
 | --- | --- |
-| Pełny zachowany eksport źródeł, narzędzi i licencji | [source](source/) |
-| Przygotowanie źródeł i budowanie QPKG | [build](build/) |
-| Aktualny interfejs nakładany na bazę | [shared-ui](shared-ui/) |
-| Testy QNAP | [tests](tests/) |
-| Instrukcje i ograniczenia | [build/README.md](build/README.md) |
-| Licencja aplikacji | [LICENSE](LICENSE) |
+| Preserved source, tools and licenses | [source](source/) |
+| Source preparation and QPKG build | [build](build/) |
+| Current UI overlay | [shared-ui](shared-ui/) |
+| QNAP tests | [tests](tests/) |
+| Instructions and limitations | [build/README.md](build/README.md) |
+| Application license | [LICENSE](LICENSE) |
 
-ZIP źródeł jest historyczną bazą 1.0.5 o zachowanej sumie kontrolnej. Bieżący skrypt buduje pakiet w wersji **1.6.8**. Skrypt `build/prepare_release.py` weryfikuje ZIP, rozpakowuje źródła i nakłada aktualny interfejs oraz poprawki QNAP. Przykład: `python build/prepare_release.py .qnap-build/source` (Node.js i CairoSVG 2.8.2 na komputerze budującym).
+The source ZIP is the historical 1.0.5 baseline with a preserved checksum and is a required build input, not a distributed old release. The current script builds version 1.6.8. The `build/prepare_release.py` script verifies and extracts the ZIP, then overlays the current UI and QNAP fixes. Example: `python build/prepare_release.py .qnap-build/source` (Node.js and CairoSVG 2.8.2 on the build computer).
 
-Ten katalog zawiera własne dane wejściowe budowania i nie wymaga plików z TrueNAS. Zmiany wspólnego wyglądu należy stosować w obu zbiorach. Licencje i źródła GNU tar oraz jego zależności pozostają w eksporcie źródłowym.
+This folder has independent build inputs and does not depend on the TrueNAS files. Apply shared UI changes to both sets of sources. GNU tar and dependency sources and licenses remain in the source export.
 
 [TrueNAS](../TrueNAS/README.md)
 
