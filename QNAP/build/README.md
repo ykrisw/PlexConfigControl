@@ -18,7 +18,7 @@ It excludes private application state, passwords, TLS keys, history, operation l
 
 ## Installation and update
 
-Download the [official 1.6.8 QNAP ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip) and verify it against its [SHA-256 checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip.sha256). Extract the ZIP; use the installer or install the included QPKG manually through App Center. It is not digitally signed by QNAP.
+Download the [official 1.6.8 QNAP ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip) and verify it against its [SHA-256 checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip.sha256). Extract the ZIP; use the installer or install the included QPKG manually through App Center. It is not digitally signed by QNAP.
 
 Finish active operations, recovery and retained-configuration review before updating or removing PCC. The package refuses routine maintenance while these are outstanding. Existing private settings remain in the package's private state directory during an update. A fresh installation opens first-run setup.
 

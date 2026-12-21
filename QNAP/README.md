@@ -1,6 +1,6 @@
 # PlexConfigControl 1.6.8 — QNAP QuTS hero
 
-[Download the QNAP installer ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip) · [SHA-256](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip.sha256) · [Official release](https://github.com/ykrisw/PlexConfigControl/releases/tag/v1.6.8)
+[Download the QNAP installer ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip) · [SHA-256](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip.sha256) · [Official release](https://github.com/ykrisw/PlexConfigControl/releases/tag/1.6.8)
 
 The ZIP contains the PL/EN installer and QPKG for manual installation in App Center. This unsigned package targets x86-64 QuTS hero systems with ZFS, not ARM or plain QTS. Publisher: Krzysztof Wojciechowski.
 

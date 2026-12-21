@@ -4,11 +4,11 @@ Use the setup package for your desktop operating system. The application itself 
 
 | Platform | Installer | SHA-256 |
 | --- | --- | --- |
-| TrueNAS setup for Linux (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip.sha256) |
-| TrueNAS setup for macOS (Apple Silicon) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip.sha256) |
-| TrueNAS setup for Windows (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip.sha256) |
+| TrueNAS setup for Linux (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip.sha256) |
+| TrueNAS setup for macOS (Apple Silicon) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip.sha256) |
+| TrueNAS setup for Windows (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip.sha256) |
 
-[Official release](https://github.com/ykrisw/PlexConfigControl/releases/tag/v1.6.8)
+[Official release](https://github.com/ykrisw/PlexConfigControl/releases/tag/1.6.8)
 
 A fresh installation creates a new archive folder. The panel automatically finds compatible archives placed there. Uninstallation preserves user archives and logs.
 

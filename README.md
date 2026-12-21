@@ -2,16 +2,16 @@
 
 PlexConfigControl backs up and restores Plex Media Server configuration on QNAP QuTS hero and TrueNAS SCALE.
 
-[Official release](https://github.com/ykrisw/PlexConfigControl/releases/tag/v1.6.8) · [MIT License](LICENSE) · [Support and bug reports](https://github.com/ykrisw/PlexConfigControl/issues)
+[Official release](https://github.com/ykrisw/PlexConfigControl/releases/tag/1.6.8) · [MIT License](LICENSE) · [Support and bug reports](https://github.com/ykrisw/PlexConfigControl/issues)
 
 ## Downloads
 
 | Platform | Installer | SHA-256 |
 | --- | --- | --- |
-| QNAP QuTS hero (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip.sha256) |
-| TrueNAS setup for Linux (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip.sha256) |
-| TrueNAS setup for macOS (Apple Silicon) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip.sha256) |
-| TrueNAS setup for Windows (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip.sha256) |
+| QNAP QuTS hero (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_QuTShero_v1.6.8_x86-64.zip.sha256) |
+| TrueNAS setup for Linux (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip.sha256) |
+| TrueNAS setup for macOS (Apple Silicon) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip.sha256) |
+| TrueNAS setup for Windows (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip.sha256) |
 
 Each ZIP package contains a Polish/English installer. Verify the corresponding SHA-256 checksum before installation.
 
