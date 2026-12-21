@@ -1,23 +1,29 @@
-# PlexConfigControl 1.6.4 — TrueNAS SCALE x86-64 (64-bit)
+# PlexConfigControl 1.6.8 — TrueNAS SCALE
 
-**FINAL STABLE.** Właściciel potwierdził działanie tej wersji na rzeczywistym NAS-ie.
+Use the setup package for your desktop operating system. The application itself runs on the TrueNAS SCALE x86-64 server.
 
-[**Pobierz instalator TrueNAS SCALE x86-64 (64-bit) — 1.6.4**](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/PlexConfigControl_TrueNAS_x86-64v1.6.4.zip) · [SHA-256](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.4/SHA256SUMS)
+| Platform | Installer | SHA-256 |
+| --- | --- | --- |
+| TrueNAS setup for Linux (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Linux_x86-64.zip.sha256) |
+| TrueNAS setup for macOS (Apple Silicon) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_macOS_ARM64.zip.sha256) |
+| TrueNAS setup for Windows (x86-64) | [ZIP](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip) | [Checksum](https://github.com/ykrisw/PlexConfigControl/releases/download/v1.6.8/PlexConfigControl_TrueNAS_v1.6.8_Windows_x86-64.zip.sha256) |
 
-Instrukcja opisuje [zaufanie do HTTPS i naprawę połączenia](Instrukcja%20Instalacji.md#https-i-naprawa-połączenia-163).
+[Official release](https://github.com/ykrisw/PlexConfigControl/releases/tag/v1.6.8)
 
-Aplikacja działa na serwerze TrueNAS SCALE x86-64. ZIP zawiera narzędzia instalacyjne na komputer Windows x64, Linux x64 lub macOS Apple Silicon.
+A fresh installation creates a new archive folder. The panel automatically finds compatible archives placed there. Uninstallation preserves user archives and logs.
 
-| Zawartość | Lokalizacja |
+See the [English installation manual](Install%20Manual.md) and [Polish installation manual](Instrukcja%20Instalacji.md) for installation and HTTPS connection guidance.
+
+| Contents | Location |
 | --- | --- |
-| Źródła aplikacji i panelu | [plexconfigcontrol](plexconfigcontrol/) |
-| Instalatory i pakowanie | [deploy](deploy/) |
-| Testy | [tests](tests/) |
-| Kontenery | [Dockerfile](Dockerfile), [Dockerfile.worker](Dockerfile.worker) |
-| Projekt i integracja | [design](design/) |
-| Instrukcje | [Polski](Instrukcja%20Instalacji.md), [English](Install%20Manual.md) |
-| Licencja | [LICENSE](LICENSE) |
+| Application and panel source | [plexconfigcontrol](plexconfigcontrol/) |
+| Installers and packaging | [deploy](deploy/) |
+| Tests | [tests](tests/) |
+| Containers | [Dockerfile](Dockerfile), [Dockerfile.worker](Dockerfile.worker) |
+| Design and integration | [design](design/) |
+| Manuals | [English](Install%20Manual.md), [Polish](Instrukcja%20Instalacji.md) |
+| License | [LICENSE](LICENSE) |
 
-Budowanie i testy uruchamiaj z katalogu TrueNAS. Automatyzacja jest w wymaganym przez GitHub katalogu `.github/workflows`.
+Run builds and tests from the TrueNAS directory. GitHub automation is located in `.github/workflows`.
 
 [QNAP](../QNAP/README.md)
